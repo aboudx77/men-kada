@@ -1,0 +1,8 @@
+packages:
+  - 'frontend'
+
+allowBuilds:
+  '@clerk/shared': true
+
+minimumReleaseAgeExclude:
+  - lucide-react@1.54.0
