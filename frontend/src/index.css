@@ -1,4 +1,16 @@
+@font-face {
+  font-family: 'Graphic School';
+  src: url('./assets/fonts/GraphicSchool-Regular.ttf') format('truetype');
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
+  /* Typography */
+  --font-display: 'Graphic School', 'Cairo', -apple-system, sans-serif;
+  --font-body: 'Cairo', -apple-system, BlinkMacSystemFont, sans-serif;
+
   /* Syrian Flag & Brand Palette */
   --syrian-green: #007a3d;
   --syrian-green-dark: #065f46;
@@ -41,13 +53,42 @@
 }
 
 body {
-  font-family: 'Cairo', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: var(--font-body);
   background-color: var(--bg-page);
   color: var(--text-main);
   min-height: 100vh;
   direction: rtl;
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
+}
+
+/* Playful Game Typography (Graphic School) for Headings, Badges, and Buttons */
+.font-display,
+.brand-title,
+.hero-logo-text,
+.hero-tagline,
+.hero-start-btn,
+.hero-btn-text,
+.btn-start-game,
+.seenjeem-game-title,
+.turn-team-name,
+.seenjeem-pill,
+.category-green-banner,
+.category-banner,
+.category-orange-banner,
+.category-card-title,
+.team-capsule,
+.stepper-val,
+.arena-top-points-pill,
+.arena-top-category-pill,
+.arena-bottom-reveal-btn,
+.btn-who-answered-trigger,
+.who-choice-title,
+.confirm-dialog-title,
+.modal-content h2,
+.setup-page-title {
+  font-family: var(--font-display);
+  letter-spacing: 0;
 }
 
 /* Scrollbar */
