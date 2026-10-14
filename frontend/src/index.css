@@ -1,4 +1,12 @@
 @font-face {
+  font-family: 'DG Ghayaty';
+  src: url('./assets/fonts/DGGhayaty-Regular.ttf') format('truetype');
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
   font-family: 'Graphic School';
   src: url('./assets/fonts/GraphicSchool-Regular.ttf') format('truetype');
   font-weight: normal;
@@ -8,7 +16,7 @@
 
 :root {
   /* Typography */
-  --font-display: 'Graphic School', 'Cairo', -apple-system, sans-serif;
+  --font-display: 'DG Ghayaty', 'Cairo', -apple-system, sans-serif;
   --font-body: 'Cairo', -apple-system, BlinkMacSystemFont, sans-serif;
 
   /* Syrian Flag & Brand Palette */
@@ -62,11 +70,10 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* Playful Game Typography (Graphic School) for Headings, Badges, and Buttons */
+/* Playful Game Typography (DG Ghayaty) for Headings, Badges, and Buttons */
 .font-display,
 .brand-title,
 .hero-logo-text,
-.hero-tagline,
 .hero-start-btn,
 .hero-btn-text,
 .btn-start-game,
@@ -88,6 +95,7 @@ body {
 .modal-content h2,
 .setup-page-title {
   font-family: var(--font-display);
+  font-weight: normal;
   letter-spacing: 0;
 }
 
@@ -146,9 +154,9 @@ body {
 
 .brand-title {
   font-size: 1.6rem;
-  font-weight: 900;
+  font-weight: normal;
   color: var(--syrian-black);
-  letter-spacing: -0.5px;
+  letter-spacing: 0;
 }
 
 .brand-title span {
@@ -400,18 +408,19 @@ body {
 }
 
 .hero-logo-text {
-  font-size: 4.8rem;
-  font-weight: 900;
+  font-size: 5rem;
+  font-weight: normal;
   color: #ffffff;
   line-height: 1.1;
   margin-bottom: 12px;
-  letter-spacing: -1px;
+  letter-spacing: 0;
   text-shadow: 0 4px 20px rgba(0, 0, 0, 0.35);
 }
 
 .hero-tagline {
+  font-family: var(--font-body);
   font-size: 1.8rem;
-  font-weight: 800;
+  font-weight: 700;
   color: #ffffff;
   margin-bottom: 8px;
   text-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
