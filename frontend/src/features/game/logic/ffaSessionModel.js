@@ -56,17 +56,22 @@ export function createLocalFfaSession({
   starterPlayerId = null
 } = {}) {
   const normalizedPlayers = (Array.isArray(players) && players.length > 0)
-    ? players.map((p, idx) => ({
-      id: String(p?.id || `player_${idx + 1}`),
-      name: String(p?.name || `لاعب ${idx + 1}`),
-      score: (typeof p?.score === 'number' && Number.isFinite(p.score)) ? p.score : 0,
-      cards: Array.isArray(p?.cards) ? [...p.cards] : ['double', 'shield', 'steal'],
-      color: p?.color || (idx === 0 ? '#ef4444' : idx === 1 ? '#f59e0b' : idx === 2 ? '#10b981' : '#3b82f6')
-    }))
+    ? players.map((p, idx) => {
+      const cards = Array.isArray(p?.cards) ? [...p.cards] : ['double', 'shield', 'steal'];
+      const initialCards = Array.isArray(p?.initial_cards) ? [...p.initial_cards] : [...cards];
+      return {
+        id: String(p?.id || `player_${idx + 1}`),
+        name: String(p?.name || `لاعب ${idx + 1}`),
+        score: (typeof p?.score === 'number' && Number.isFinite(p.score)) ? p.score : 0,
+        cards,
+        initial_cards: initialCards,
+        color: p?.color || (idx === 0 ? '#ef4444' : idx === 1 ? '#f59e0b' : idx === 2 ? '#10b981' : '#3b82f6')
+      };
+    })
     : [
-      { id: 'player_1', name: 'لاعب 1', score: 0, cards: ['double', 'shield', 'steal'], color: '#ef4444' },
-      { id: 'player_2', name: 'لاعب 2', score: 0, cards: ['double', 'trap', 'expert'], color: '#f59e0b' },
-      { id: 'player_3', name: 'لاعب 3', score: 0, cards: ['swap', 'ai', 'double'], color: '#10b981' }
+      { id: 'player_1', name: 'لاعب 1', score: 0, cards: ['double', 'shield', 'steal'], initial_cards: ['double', 'shield', 'steal'], color: '#ef4444' },
+      { id: 'player_2', name: 'لاعب 2', score: 0, cards: ['double', 'trap', 'expert'], initial_cards: ['double', 'trap', 'expert'], color: '#f59e0b' },
+      { id: 'player_3', name: 'لاعب 3', score: 0, cards: ['swap', 'ai', 'double'], initial_cards: ['swap', 'ai', 'double'], color: '#10b981' }
     ];
 
   const playerOrder = normalizedPlayers.map(p => p.id);
@@ -91,11 +96,14 @@ export function createLocalFfaSession({
     committed_question_resolutions: [],
     pending_card_effects: {
       double: false,
+      double_activator_id: null,
       shield: false,
+      shield_activator_id: null,
       trap: false,
       trap_target_id: null,
       trap_placer_id: null,
-      freeze: false
+      freeze: false,
+      freeze_activator_id: null
     },
     active_question: null
   };
@@ -357,14 +365,17 @@ export function activateFfaSessionCard(session, {
 
   if (cardId === 'double') {
     updatedPending.double = true;
+    updatedPending.double_activator_id = playerId;
   } else if (cardId === 'freeze') {
     updatedPending.freeze = true;
+    updatedPending.freeze_activator_id = playerId;
   } else if (cardId === 'trap') {
     updatedPending.trap = true;
     updatedPending.trap_target_id = validation.targetPlayerId || targetPlayerId;
     updatedPending.trap_placer_id = playerId;
   } else if (cardId === 'shield') {
     updatedPending.shield = true;
+    updatedPending.shield_activator_id = playerId;
   }
 
   return {
@@ -378,57 +389,138 @@ export function activateFfaSessionCard(session, {
 }
 
 /**
+ * Checks whether a specific pre-question tactical card is currently pending activation for a player.
+ *
+ * @param {Object} session
+ * @param {string} cardId
+ * @param {string} playerId
+ * @returns {boolean}
+ */
+export function isFfaCardPendingForPlayer(session, cardId, playerId) {
+  if (!isFfaSession(session) || !session.pending_card_effects || !cardId || !playerId) {
+    return false;
+  }
+  const pending = session.pending_card_effects;
+  if (cardId === 'trap') {
+    return Boolean(pending.trap && pending.trap_placer_id === playerId);
+  }
+  if (cardId === 'double') {
+    return Boolean(pending.double && (pending.double_activator_id === playerId || (!pending.double_activator_id && playerId === session.current_turn)));
+  }
+  if (cardId === 'freeze') {
+    return Boolean(pending.freeze && (pending.freeze_activator_id === playerId || (!pending.freeze_activator_id && playerId === session.current_turn)));
+  }
+  if (cardId === 'shield') {
+    return Boolean(pending.shield && (
+      pending.shield_activator_id === playerId ||
+      (!pending.shield_activator_id && (pending.trap_target_id ? playerId === pending.trap_target_id : playerId === session.current_turn))
+    ));
+  }
+  return false;
+}
+
+/**
  * Safely cancels a pending pre-question tactical card before the question is opened.
- * Restores the card to the player's inventory and resets the pending flag and target.
+ * Restores the card to the player's inventory and resets the pending flag, activator, and target.
+ * Rejects cancellation if a question is already open (phase boundary enforced).
+ * Idempotent against repeated rapid clicks: returns success: false if card is not pending.
  *
  * @param {Object} session
  * @param {Object} params
  * @param {string} params.cardId
  * @param {string} params.playerId
- * @returns {{ success: boolean, session: Object }}
+ * @returns {{ success: boolean, session: Object, reason?: string }}
  */
 export function cancelPendingFfaCard(session, { cardId, playerId } = {}) {
   if (!isFfaSession(session) || !session.pending_card_effects) {
-    return { success: false, session };
+    return { success: false, session, reason: 'NOT_FFA_SESSION' };
+  }
+
+  // Once a question is selected or open, cancellation is strictly forbidden
+  if (session.active_question) {
+    return { success: false, session, reason: 'QUESTION_ALREADY_OPEN' };
+  }
+
+  const allowedPreQuestionCards = ['trap', 'double', 'shield', 'freeze'];
+  if (!allowedPreQuestionCards.includes(cardId)) {
+    return { success: false, session, reason: 'CARD_NOT_CANCELABLE' };
   }
 
   const pending = session.pending_card_effects;
   const players = session.players || [];
   const playerIndex = players.findIndex(p => p.id === playerId);
   if (playerIndex === -1) {
-    return { success: false, session };
+    return { success: false, session, reason: 'PLAYER_NOT_FOUND' };
   }
 
   const updatedPending = { ...pending };
   const restoredCards = [...(players[playerIndex].cards || [])];
+  let shieldRefundPlayerId = null;
 
-  if (cardId === 'trap' && pending.trap && pending.trap_placer_id === playerId) {
+  if (cardId === 'trap') {
+    if (!pending.trap || pending.trap_placer_id !== playerId) {
+      return { success: false, session, reason: 'CARD_NOT_PENDING' };
+    }
     updatedPending.trap = false;
     updatedPending.trap_target_id = null;
     updatedPending.trap_placer_id = null;
     if (!restoredCards.includes('trap')) {
       restoredCards.push('trap');
     }
-  } else if (cardId === 'double' && pending.double && playerId === session.current_turn) {
+    // If shield was armed against this trap, also clean it up and refund to shield activator
+    if (pending.shield) {
+      updatedPending.shield = false;
+      shieldRefundPlayerId = pending.shield_activator_id;
+      updatedPending.shield_activator_id = null;
+    }
+  } else if (cardId === 'double') {
+    const isDoubleActivator = pending.double_activator_id === playerId || (!pending.double_activator_id && playerId === session.current_turn);
+    if (!pending.double || !isDoubleActivator) {
+      return { success: false, session, reason: 'CARD_NOT_PENDING' };
+    }
     updatedPending.double = false;
+    updatedPending.double_activator_id = null;
     if (!restoredCards.includes('double')) {
       restoredCards.push('double');
     }
-  } else if (cardId === 'freeze' && pending.freeze && playerId === session.current_turn) {
+  } else if (cardId === 'freeze') {
+    const isFreezeActivator = pending.freeze_activator_id === playerId || (!pending.freeze_activator_id && playerId === session.current_turn);
+    if (!pending.freeze || !isFreezeActivator) {
+      return { success: false, session, reason: 'CARD_NOT_PENDING' };
+    }
     updatedPending.freeze = false;
+    updatedPending.freeze_activator_id = null;
     if (!restoredCards.includes('freeze')) {
       restoredCards.push('freeze');
     }
-  } else if (cardId === 'shield' && pending.shield) {
+  } else if (cardId === 'shield') {
+    const isShieldActivator = pending.shield_activator_id === playerId ||
+      (!pending.shield_activator_id && (pending.trap_target_id ? playerId === pending.trap_target_id : playerId === session.current_turn));
+    if (!pending.shield || !isShieldActivator) {
+      return { success: false, session, reason: 'CARD_NOT_PENDING' };
+    }
     updatedPending.shield = false;
+    updatedPending.shield_activator_id = null;
     if (!restoredCards.includes('shield')) {
       restoredCards.push('shield');
     }
   } else {
-    return { success: false, session };
+    return { success: false, session, reason: 'UNSUPPORTED_CARD' };
   }
 
-  const updatedPlayers = players.map((p, idx) => idx === playerIndex ? { ...p, cards: restoredCards } : p);
+  const updatedPlayers = players.map((p, idx) => {
+    if (idx === playerIndex) {
+      return { ...p, cards: restoredCards };
+    }
+    if (shieldRefundPlayerId && p.id === shieldRefundPlayerId) {
+      const pCards = Array.isArray(p.cards) ? [...p.cards] : [];
+      if (!pCards.includes('shield')) {
+        pCards.push('shield');
+      }
+      return { ...p, cards: pCards };
+    }
+    return p;
+  });
 
   return {
     success: true,
@@ -666,8 +758,11 @@ export function openFfaQuestionInSession(session, {
     // otherwise, they remain pending for the target player's turn!
     pending_card_effects: {
       double: false,
+      double_activator_id: null,
       freeze: false,
+      freeze_activator_id: null,
       shield: isTrapForThisQuestion ? false : Boolean(pending.shield),
+      shield_activator_id: isTrapForThisQuestion ? null : (pending.shield_activator_id || null),
       trap: isTrapForThisQuestion ? false : Boolean(pending.trap),
       trap_target_id: isTrapForThisQuestion ? null : (pending.trap_target_id || null),
       trap_placer_id: isTrapForThisQuestion ? null : (pending.trap_placer_id || null)
@@ -1029,12 +1124,18 @@ export function restoreFfaSession(rawSession, { currentTime = Date.now() } = {})
   }
 
   const players = Array.isArray(rawSession.players)
-    ? rawSession.players.map((p, idx) => ({
-      id: String(p?.id || `player_${idx + 1}`),
-      name: String(p?.name || `لاعب ${idx + 1}`),
-      score: (typeof p?.score === 'number' && Number.isFinite(p.score)) ? p.score : 0,
-      cards: Array.isArray(p?.cards) ? [...p.cards] : []
-    }))
+    ? rawSession.players.map((p, idx) => {
+      const cards = Array.isArray(p?.cards) ? [...p.cards] : [];
+      const initialCards = Array.isArray(p?.initial_cards) ? [...p.initial_cards] : [...cards];
+      return {
+        id: String(p?.id || `player_${idx + 1}`),
+        name: String(p?.name || `لاعب ${idx + 1}`),
+        score: (typeof p?.score === 'number' && Number.isFinite(p.score)) ? p.score : 0,
+        cards,
+        initial_cards: initialCards,
+        color: p?.color || (idx === 0 ? '#ef4444' : idx === 1 ? '#f59e0b' : idx === 2 ? '#10b981' : '#3b82f6')
+      };
+    })
     : [];
 
   const playerOrder = Array.isArray(rawSession.player_order) && rawSession.player_order.length > 0
@@ -1055,18 +1156,24 @@ export function restoreFfaSession(rawSession, { currentTime = Date.now() } = {})
       : [],
     pending_card_effects: rawSession.pending_card_effects ? {
       double: Boolean(rawSession.pending_card_effects.double),
+      double_activator_id: rawSession.pending_card_effects.double ? (rawSession.pending_card_effects.double_activator_id || null) : null,
       shield: Boolean(rawSession.pending_card_effects.shield),
+      shield_activator_id: rawSession.pending_card_effects.shield ? (rawSession.pending_card_effects.shield_activator_id || null) : null,
       trap: Boolean(rawSession.pending_card_effects.trap && rawSession.pending_card_effects.trap_target_id),
       trap_target_id: rawSession.pending_card_effects.trap ? (rawSession.pending_card_effects.trap_target_id || null) : null,
       trap_placer_id: rawSession.pending_card_effects.trap ? (rawSession.pending_card_effects.trap_placer_id || null) : null,
-      freeze: Boolean(rawSession.pending_card_effects.freeze)
+      freeze: Boolean(rawSession.pending_card_effects.freeze),
+      freeze_activator_id: rawSession.pending_card_effects.freeze ? (rawSession.pending_card_effects.freeze_activator_id || null) : null
     } : {
       double: false,
+      double_activator_id: null,
       shield: false,
+      shield_activator_id: null,
       trap: false,
       trap_target_id: null,
       trap_placer_id: null,
-      freeze: false
+      freeze: false,
+      freeze_activator_id: null
     }
   };
 

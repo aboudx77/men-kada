@@ -16,7 +16,8 @@ import {
   restoreFfaSession,
   normalizeFfaSessionState,
   cancelPendingFfaCard,
-  cancelFfaActiveQuestion
+  cancelFfaActiveQuestion,
+  isFfaCardPendingForPlayer
 } from '../features/game/logic/ffaSessionModel.js';
 
 import {
@@ -3816,6 +3817,377 @@ test('Test 107 (Team Mode Immunity): Legacy Two-Team sessions are unaffected by 
   const cardRes = activateFfaSessionCard(twoTeamSession, { cardId: 'swap', playerId: 'Team A' });
   assert.equal(cardRes.success, false);
   assert.equal(cardRes.reason, 'NOT_FFA_SESSION');
+});
+
+// ============================================================================
+// Phase 2.5: Pre-Question Tactical Card Cancellation Tests (Cases 1 - 12)
+// ============================================================================
+
+test('Test 108 (Case 1 - Cancel Trap): Activating trap then canceling before question restores trap card and clears trap flags', () => {
+  let session = createLocalFfaSession({
+    players: [
+      { id: 'p1', name: 'لاعب 1', score: 0, cards: ['double', 'shield'] },
+      { id: 'p2', name: 'لاعب 2', score: 0, cards: ['trap'] },
+      { id: 'p3', name: 'لاعب 3', score: 0, cards: [] }
+    ]
+  });
+  session.current_turn = 'p1';
+
+  // p2 places trap targeting p1
+  const actRes = activateFfaSessionCard(session, { cardId: 'trap', playerId: 'p2', targetPlayerId: 'p1' });
+  assert.equal(actRes.success, true);
+  session = actRes.session;
+  assert.equal(session.pending_card_effects.trap, true);
+  assert.equal(session.pending_card_effects.trap_target_id, 'p1');
+  assert.equal(session.pending_card_effects.trap_placer_id, 'p2');
+  assert.equal(session.players.find(p => p.id === 'p2').cards.includes('trap'), false);
+  assert.equal(isFfaCardPendingForPlayer(session, 'trap', 'p2'), true);
+  assert.equal(isFfaCardPendingForPlayer(session, 'trap', 'p1'), false);
+
+  // p2 cancels trap before question is chosen
+  const cancelRes = cancelPendingFfaCard(session, { cardId: 'trap', playerId: 'p2' });
+  assert.equal(cancelRes.success, true);
+  session = cancelRes.session;
+
+  assert.equal(session.pending_card_effects.trap, false);
+  assert.equal(session.pending_card_effects.trap_target_id, null);
+  assert.equal(session.pending_card_effects.trap_placer_id, null);
+  assert.equal(session.players.find(p => p.id === 'p2').cards.includes('trap'), true);
+  assert.equal(isFfaCardPendingForPlayer(session, 'trap', 'p2'), false);
+});
+
+test('Test 109 (Case 2 - Cancel Double): Activating double then canceling restores card and does not double points on subsequent question', () => {
+  let session = createLocalFfaSession({
+    players: [
+      { id: 'p1', name: 'لاعب 1', score: 0, cards: ['double'] },
+      { id: 'p2', name: 'لاعب 2', score: 0, cards: [] }
+    ]
+  });
+  session.current_turn = 'p1';
+
+  // p1 activates double
+  const actRes = activateFfaSessionCard(session, { cardId: 'double', playerId: 'p1' });
+  assert.equal(actRes.success, true);
+  session = actRes.session;
+  assert.equal(session.pending_card_effects.double, true);
+  assert.equal(session.pending_card_effects.double_activator_id, 'p1');
+  assert.equal(session.players.find(p => p.id === 'p1').cards.includes('double'), false);
+  assert.equal(isFfaCardPendingForPlayer(session, 'double', 'p1'), true);
+
+  // p1 cancels double
+  const cancelRes = cancelPendingFfaCard(session, { cardId: 'double', playerId: 'p1' });
+  assert.equal(cancelRes.success, true);
+  session = cancelRes.session;
+  assert.equal(session.pending_card_effects.double, false);
+  assert.equal(session.pending_card_effects.double_activator_id, null);
+  assert.equal(session.players.find(p => p.id === 'p1').cards.includes('double'), true);
+  assert.equal(isFfaCardPendingForPlayer(session, 'double', 'p1'), false);
+
+  // Open question: verify double is NOT active
+  session = openFfaQuestionInSession(session, {
+    question: { id: 201, points: 200, question_text: 'سؤال اختباري', answer: 'جواب' },
+    primaryPlayerId: 'p1'
+  });
+  assert.equal(session.active_question.isDouble, false, 'Question points are NOT doubled');
+
+  // Submit correct answer: awards base points (200), not double (400)
+  session = submitFfaSessionAnswer(session, { playerId: 'p1', isCorrect: true }).session;
+  session = commitFfaQuestionResult(session, { resolutionKey: 'q-201' }).session;
+  assert.equal(session.players.find(p => p.id === 'p1').score, 200, 'Score is 200, not 400');
+});
+
+test('Test 110 (Case 3 - Cancel Shield): Activating shield then canceling restores card and leaves trap active without shield', () => {
+  let session = createLocalFfaSession({
+    players: [
+      { id: 'p1', name: 'لاعب 1', score: 0, cards: ['shield'] },
+      { id: 'p2', name: 'لاعب 2', score: 0, cards: ['trap'] }
+    ]
+  });
+  session.current_turn = 'p1';
+
+  // p2 arms trap against p1
+  session = activateFfaSessionCard(session, { cardId: 'trap', playerId: 'p2', targetPlayerId: 'p1' }).session;
+
+  // p1 activates shield to counter the trap
+  const shieldAct = activateFfaSessionCard(session, { cardId: 'shield', playerId: 'p1', targetPlayerId: 'p1' });
+  assert.equal(shieldAct.success, true);
+  session = shieldAct.session;
+  assert.equal(session.pending_card_effects.shield, true);
+  assert.equal(session.pending_card_effects.shield_activator_id, 'p1');
+  assert.equal(session.players.find(p => p.id === 'p1').cards.includes('shield'), false);
+  assert.equal(isFfaCardPendingForPlayer(session, 'shield', 'p1'), true);
+
+  // p1 cancels shield before question is opened
+  const shieldCancel = cancelPendingFfaCard(session, { cardId: 'shield', playerId: 'p1' });
+  assert.equal(shieldCancel.success, true);
+  session = shieldCancel.session;
+
+  assert.equal(session.pending_card_effects.shield, false);
+  assert.equal(session.pending_card_effects.shield_activator_id, null);
+  assert.equal(session.players.find(p => p.id === 'p1').cards.includes('shield'), true);
+  // Trap remains active against p1
+  assert.equal(session.pending_card_effects.trap, true);
+  assert.equal(session.pending_card_effects.trap_target_id, 'p1');
+
+  // Open question: trap is active, but shield is NOT active
+  session = openFfaQuestionInSession(session, {
+    question: { id: 301, points: 200, question_text: 'سؤال فخ', answer: 'جواب' },
+    primaryPlayerId: 'p1'
+  });
+  assert.equal(session.active_question.isTrapActive, true);
+  assert.equal(session.active_question.isShieldActive, false, 'Shield is not active on question');
+});
+
+test('Test 111 (Case 4 - Cancel Freeze): Activating freeze then canceling restores card and clears pending freeze', () => {
+  let session = createLocalFfaSession({
+    players: [
+      { id: 'p1', name: 'لاعب 1', score: 0, cards: ['freeze'] },
+      { id: 'p2', name: 'لاعب 2', score: 0, cards: [] }
+    ]
+  });
+  session.current_turn = 'p1';
+
+  // p1 activates freeze
+  const actRes = activateFfaSessionCard(session, { cardId: 'freeze', playerId: 'p1' });
+  assert.equal(actRes.success, true);
+  session = actRes.session;
+  assert.equal(session.pending_card_effects.freeze, true);
+  assert.equal(session.pending_card_effects.freeze_activator_id, 'p1');
+  assert.equal(session.players.find(p => p.id === 'p1').cards.includes('freeze'), false);
+  assert.equal(isFfaCardPendingForPlayer(session, 'freeze', 'p1'), true);
+
+  // p1 cancels freeze
+  const cancelRes = cancelPendingFfaCard(session, { cardId: 'freeze', playerId: 'p1' });
+  assert.equal(cancelRes.success, true);
+  session = cancelRes.session;
+
+  assert.equal(session.pending_card_effects.freeze, false);
+  assert.equal(session.pending_card_effects.freeze_activator_id, null);
+  assert.equal(session.players.find(p => p.id === 'p1').cards.includes('freeze'), true);
+  assert.equal(isFfaCardPendingForPlayer(session, 'freeze', 'p1'), false);
+
+  // Question opened afterwards has no freeze
+  session = openFfaQuestionInSession(session, {
+    question: { id: 401, points: 200, question_text: 'سؤال', answer: 'جواب' },
+    primaryPlayerId: 'p1'
+  });
+  assert.equal(session.active_question.isFreezeActive, false);
+});
+
+test('Test 112 (Case 5 - Idempotency): Repeated cancellation calls cannot refund card more than once', () => {
+  let session = createLocalFfaSession({
+    players: [
+      { id: 'p1', name: 'لاعب 1', score: 0, cards: ['double'] }
+    ]
+  });
+  session.current_turn = 'p1';
+
+  session = activateFfaSessionCard(session, { cardId: 'double', playerId: 'p1' }).session;
+  assert.equal(session.players[0].cards.filter(c => c === 'double').length, 0);
+
+  // First cancel call: succeeds
+  const call1 = cancelPendingFfaCard(session, { cardId: 'double', playerId: 'p1' });
+  assert.equal(call1.success, true);
+  session = call1.session;
+  assert.equal(session.players[0].cards.filter(c => c === 'double').length, 1);
+
+  // Second rapid click / cancel call: fails cleanly without adding duplicate card
+  const call2 = cancelPendingFfaCard(session, { cardId: 'double', playerId: 'p1' });
+  assert.equal(call2.success, false);
+  assert.equal(call2.reason, 'CARD_NOT_PENDING');
+  assert.equal(call2.session.players[0].cards.filter(c => c === 'double').length, 1, 'Card not duplicated');
+
+  // Third cancel call: still fails safely
+  const call3 = cancelPendingFfaCard(session, { cardId: 'double', playerId: 'p1' });
+  assert.equal(call3.success, false);
+  assert.equal(call3.session.players[0].cards.filter(c => c === 'double').length, 1, 'Card strictly 1');
+});
+
+test('Test 113 (Case 6 - Phase Boundary): Card cannot be canceled after a question is opened', () => {
+  let session = createLocalFfaSession({
+    players: [
+      { id: 'p1', name: 'لاعب 1', score: 0, cards: ['double'] }
+    ]
+  });
+  session.current_turn = 'p1';
+
+  session = activateFfaSessionCard(session, { cardId: 'double', playerId: 'p1' }).session;
+  session = openFfaQuestionInSession(session, {
+    question: { id: 501, points: 200, question_text: 'سؤال مفتوح', answer: 'جواب' },
+    primaryPlayerId: 'p1'
+  });
+
+  assert.ok(session.active_question, 'Question is active');
+
+  // Attempt to cancel double while question is open: MUST BE REJECTED
+  const cancelRes = cancelPendingFfaCard(session, { cardId: 'double', playerId: 'p1' });
+  assert.equal(cancelRes.success, false);
+  assert.equal(cancelRes.reason, 'QUESTION_ALREADY_OPEN');
+  assert.equal(cancelRes.session.players[0].cards.includes('double'), false, 'Inventory not restored via pre-question cancel');
+});
+
+test('Test 114 (Case 7 - Refresh Before Cancel): Refreshing page preserves pending card and it remains cancelable', () => {
+  let session = createLocalFfaSession({
+    players: [
+      { id: 'p1', name: 'لاعب 1', score: 0, cards: ['double', 'shield'] },
+      { id: 'p2', name: 'لاعب 2', score: 0, cards: ['trap'] }
+    ]
+  });
+  session.current_turn = 'p1';
+
+  // p2 activates trap
+  session = activateFfaSessionCard(session, { cardId: 'trap', playerId: 'p2', targetPlayerId: 'p1' }).session;
+
+  // Simulate page refresh before question is opened
+  const serialized = JSON.parse(JSON.stringify(session));
+  const restored = restoreFfaSession(serialized);
+
+  assert.equal(restored.pending_card_effects.trap, true);
+  assert.equal(restored.pending_card_effects.trap_target_id, 'p1');
+  assert.equal(restored.pending_card_effects.trap_placer_id, 'p2');
+  assert.equal(isFfaCardPendingForPlayer(restored, 'trap', 'p2'), true);
+
+  // Now cancel the restored pending card
+  const cancelRes = cancelPendingFfaCard(restored, { cardId: 'trap', playerId: 'p2' });
+  assert.equal(cancelRes.success, true);
+  assert.equal(cancelRes.session.pending_card_effects.trap, false);
+  assert.equal(cancelRes.session.players.find(p => p.id === 'p2').cards.includes('trap'), true);
+});
+
+test('Test 115 (Case 8 - Refresh After Cancel): Refreshing page after cancellation keeps card restored and effect clean', () => {
+  let session = createLocalFfaSession({
+    players: [
+      { id: 'p1', name: 'لاعب 1', score: 0, cards: ['freeze'] }
+    ]
+  });
+  session.current_turn = 'p1';
+
+  session = activateFfaSessionCard(session, { cardId: 'freeze', playerId: 'p1' }).session;
+  session = cancelPendingFfaCard(session, { cardId: 'freeze', playerId: 'p1' }).session;
+
+  // Simulate page reload
+  const serialized = JSON.parse(JSON.stringify(session));
+  const restored = restoreFfaSession(serialized);
+
+  assert.equal(restored.pending_card_effects.freeze, false);
+  assert.equal(restored.players[0].cards.includes('freeze'), true);
+  assert.equal(isFfaCardPendingForPlayer(restored, 'freeze', 'p1'), false);
+});
+
+test('Test 116 (Case 9 - Refresh After Question Resolution): Consumed card is not restored by page reload', () => {
+  let session = createLocalFfaSession({
+    players: [
+      { id: 'p1', name: 'لاعب 1', score: 0, cards: ['double'] }
+    ]
+  });
+  session.current_turn = 'p1';
+
+  // Activate double and open question
+  session = activateFfaSessionCard(session, { cardId: 'double', playerId: 'p1' }).session;
+  session = openFfaQuestionInSession(session, {
+    question: { id: 601, points: 200, question_text: 'سؤال مستهلك', answer: 'جواب' },
+    primaryPlayerId: 'p1'
+  });
+
+  // Answer correctly and resolve question
+  session = submitFfaSessionAnswer(session, { playerId: 'p1', isCorrect: true }).session;
+  session = commitFfaQuestionResult(session, { resolutionKey: 'q-601' }).session;
+
+  // Simulate refresh after question is complete
+  const serialized = JSON.parse(JSON.stringify(session));
+  const restored = restoreFfaSession(serialized);
+
+  assert.equal(restored.players[0].cards.includes('double'), false, 'Double card remains consumed');
+  assert.equal(restored.pending_card_effects.double, false);
+  assert.equal(isFfaCardPendingForPlayer(restored, 'double', 'p1'), false);
+});
+
+test('Test 117 (Case 10 - Non-Interference): Other players, scores, turn sequence, and used tiles remain intact', () => {
+  let session = createLocalFfaSession({
+    players: [
+      { id: 'p1', name: 'لاعب 1', score: 300, cards: ['double'] },
+      { id: 'p2', name: 'لاعب 2', score: 500, cards: ['trap', 'expert'] },
+      { id: 'p3', name: 'لاعب 3', score: 100, cards: ['swap', 'ai'] }
+    ]
+  });
+  session.current_turn = 'p1';
+  session.used_tiles = ['cat1-200-1'];
+  session.used_questions = [1];
+
+  // p1 activates then cancels double
+  session = activateFfaSessionCard(session, { cardId: 'double', playerId: 'p1' }).session;
+  session = cancelPendingFfaCard(session, { cardId: 'double', playerId: 'p1' }).session;
+
+  // Turn, scores, tiles, and other players' cards must be 100% unchanged
+  assert.equal(session.current_turn, 'p1');
+  assert.deepEqual(session.used_tiles, ['cat1-200-1']);
+  assert.deepEqual(session.used_questions, [1]);
+  assert.equal(session.players.find(p => p.id === 'p1').score, 300);
+  assert.equal(session.players.find(p => p.id === 'p2').score, 500);
+  assert.equal(session.players.find(p => p.id === 'p3').score, 100);
+  assert.deepEqual(session.players.find(p => p.id === 'p2').cards, ['trap', 'expert']);
+  assert.deepEqual(session.players.find(p => p.id === 'p3').cards, ['swap', 'ai']);
+});
+
+test('Test 118 (Case 11 - Excluded Cards Invariance): Swap, AI, Expert, and Steal cannot be canceled via pre-question cancel', () => {
+  let session = createLocalFfaSession({
+    players: [
+      { id: 'p1', name: 'لاعب 1', score: 0, cards: ['swap', 'ai', 'expert', 'steal'] }
+    ]
+  });
+  session.current_turn = 'p1';
+
+  // Calling cancelPendingFfaCard on excluded cards fails with CARD_NOT_CANCELABLE
+  for (const excludedCard of ['swap', 'ai', 'expert', 'steal']) {
+    const res = cancelPendingFfaCard(session, { cardId: excludedCard, playerId: 'p1' });
+    assert.equal(res.success, false);
+    assert.equal(res.reason, 'CARD_NOT_CANCELABLE');
+  }
+});
+
+test('Test 119 (Case 12 - Team Mode Invariance): Team Mode sessions are rejected by cancelPendingFfaCard', () => {
+  const teamSession = {
+    id: 'team-sess',
+    game_mode: 'classic',
+    current_turn: 'Team A',
+    team_a_cards: ['double', 'trap']
+  };
+
+  const res = cancelPendingFfaCard(teamSession, { cardId: 'double', playerId: 'Team A' });
+  assert.equal(res.success, false);
+  assert.equal(res.reason, 'NOT_FFA_SESSION');
+});
+
+test('Test 120 (Trap Cancel Shield Refund): Canceling trap refunds shield to player who armed shield against it', () => {
+  let session = createLocalFfaSession({
+    players: [
+      { id: 'p1', name: 'لاعب 1', score: 0, cards: ['shield'] },
+      { id: 'p2', name: 'لاعب 2', score: 0, cards: ['trap'] }
+    ]
+  });
+  session.current_turn = 'p1';
+
+  // p2 arms trap against p1
+  session = activateFfaSessionCard(session, { cardId: 'trap', playerId: 'p2', targetPlayerId: 'p1' }).session;
+
+  // p1 arms shield against the trap
+  session = activateFfaSessionCard(session, { cardId: 'shield', playerId: 'p1', targetPlayerId: 'p1' }).session;
+
+  assert.equal(session.pending_card_effects.trap, true);
+  assert.equal(session.pending_card_effects.shield, true);
+  assert.equal(session.players.find(p => p.id === 'p1').cards.includes('shield'), false);
+  assert.equal(session.players.find(p => p.id === 'p2').cards.includes('trap'), false);
+
+  // p2 cancels the trap
+  const cancelRes = cancelPendingFfaCard(session, { cardId: 'trap', playerId: 'p2' });
+  assert.equal(cancelRes.success, true);
+  session = cancelRes.session;
+
+  // Both trap and shield must be cleared from pending and refunded to respective owners
+  assert.equal(session.pending_card_effects.trap, false);
+  assert.equal(session.pending_card_effects.shield, false);
+  assert.equal(session.players.find(p => p.id === 'p2').cards.includes('trap'), true, 'p2 gets trap back');
+  assert.equal(session.players.find(p => p.id === 'p1').cards.includes('shield'), true, 'p1 gets shield back');
 });
 
 

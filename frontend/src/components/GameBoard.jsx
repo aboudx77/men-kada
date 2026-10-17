@@ -40,7 +40,8 @@ import {
   openFfaQuestionInSession,
   activateFfaSessionCard,
   cancelPendingFfaCard,
-  cancelFfaActiveQuestion
+  cancelFfaActiveQuestion,
+  isFfaCardPendingForPlayer
 } from '../features/game/logic/ffaSessionModel';
 import { validateBoardCardActivation } from '../features/game/logic/cardRules';
 import useFullscreen from '../features/game/hooks/useFullscreen';
@@ -447,18 +448,32 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
     }
   };
 
+  const handleFfaCancelCard = (cardId, playerId) => {
+    if (!isFfa || !session?.pending_card_effects) return;
+    const resolvedPlayerId = playerId || session.current_turn;
+    const cancelRes = cancelPendingFfaCard(session, { cardId, playerId: resolvedPlayerId });
+    if (cancelRes.success) {
+      setSession(cancelRes.session);
+      const cardTitle = ASSISTS_CONFIG.find(c => c.id === cardId)?.title || cardId;
+      setBoardToast(`↩️ تم إلغاء تفعيل «${cardTitle}» واستعادة البطاقة!`);
+    } else {
+      if (cancelRes.reason === 'QUESTION_ALREADY_OPEN') {
+        setBoardToast('لا يمكن إلغاء البطاقة بعد فتح السؤال!');
+      } else {
+        setBoardToast('لا يمكن إلغاء تفعيل هذه البطاقة حالياً');
+      }
+    }
+  };
+
   const handleFfaCardClick = (card, player) => {
     if (card.id === 'steal' || card.id === 'swap' || card.id === 'ai' || card.id === 'expert') {
       setBoardToast(`وسيلة «${card.title}» تُستخدم بعد ما تشوف السؤال من داخل نافذة السؤال 💡`);
       return;
     }
 
-    // If trap is already pending and was placed by this player: allow canceling and restoring card
-    if (card.id === 'trap' && session.pending_card_effects?.trap && session.pending_card_effects?.trap_placer_id === player.id) {
-      const cancelRes = cancelPendingFfaCard(session, { cardId: 'trap', playerId: player.id });
-      if (cancelRes.success) {
-        setSession(cancelRes.session);
-      }
+    // If this card is already pending for this player: allow canceling and restoring card
+    if (isFfaCardPendingForPlayer(session, card.id, player.id)) {
+      handleFfaCancelCard(card.id, player.id);
       return;
     }
 
@@ -494,6 +509,9 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
       else if (res.reason === 'TRAP_NOT_OPPONENT') setBoardToast('الفخ ينصبه لاعب منافس للإيقاع بصاحب الدور!');
       else if (res.reason === 'ALREADY_ACTIVE') setBoardToast('هذه الوسيلة مفعّلة مسبقاً لهذا السؤال!');
       else if (res.reason === 'CARD_NOT_IN_INVENTORY') setBoardToast('تم استخدام هذه الوسيلة مسبقاً!');
+      else if (res.reason === 'CANNOT_TRAP_SELF') setBoardToast('لا يمكن تفخيخ نفسك!');
+      else if (res.reason === 'QUESTION_ALREADY_OPEN') setBoardToast('السؤال مفتوح بالفعل!');
+      else setBoardToast('تعذر تفعيل البطاقة حالياً');
     }
   };
 
@@ -979,30 +997,62 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
 
                   <div className="team-assists-box">
                     <div className="assists-badges-list">
-                      {playerCards.map((cardKey, cIdx) => {
-                        const cardMeta = allCardMeta[cardKey] || { id: cardKey, title: cardKey };
-                        const isPending = (isTurn && session.pending_card_effects?.[cardKey]) ||
-                                          (cardKey === 'trap' && session.pending_card_effects?.trap && session.pending_card_effects?.trap_placer_id === player.id);
-                        const trapTargetPlayer = cardKey === 'trap' && isPending
-                          ? (session.players || []).find(p => p.id === session.pending_card_effects?.trap_target_id)
-                          : null;
-                        const tooltip = isPending
-                          ? (trapTargetPlayer ? `فخ مفعّل ضد ${trapTargetPlayer.name} (اضغط للإلغاء)` : `${cardMeta.title} - مفعّل حالياً (اضغط للإلغاء)`)
-                          : `${cardMeta.title} - اضغط للتفعيل`;
-                        return (
-                          <button
-                            key={cIdx}
-                            type="button"
-                            className={`assist-badge-circle available ${isPending ? 'active-pending' : ''}`}
-                            onClick={() => handleFfaCardClick(cardMeta, player)}
-                            title={tooltip}
-                            aria-label={`${cardMeta.title} - ${player.name}`}
-                          >
-                            <TacticalCardIcon id={cardKey} size={20} />
-                            {isPending && <span className="assist-pulse-dot" aria-hidden="true" />}
-                          </button>
+                      {(() => {
+                        const pendingCardsForPlayer = ['trap', 'double', 'shield', 'freeze'].filter(cId =>
+                          isFfaCardPendingForPlayer(session, cId, player.id)
                         );
-                      })}
+                        const initialCards = Array.isArray(player.initial_cards) && player.initial_cards.length > 0
+                          ? player.initial_cards
+                          : Array.from(new Set([...playerCards, ...pendingCardsForPlayer]));
+                        const cardsToRender = Array.from(new Set([...initialCards, ...playerCards, ...pendingCardsForPlayer]));
+
+                        return cardsToRender.map((cardKey, cIdx) => {
+                          const cardMeta = allCardMeta[cardKey] || { id: cardKey, title: cardKey };
+                          const isPending = isFfaCardPendingForPlayer(session, cardKey, player.id);
+                          const isAvailable = playerCards.includes(cardKey);
+                          const isUsed = !isPending && !isAvailable;
+
+                          let tooltip = '';
+                          if (isPending) {
+                            const trapTargetPlayer = cardKey === 'trap'
+                              ? (session.players || []).find(p => p.id === session.pending_card_effects?.trap_target_id)
+                              : null;
+                            tooltip = trapTargetPlayer
+                              ? `فخ مفعّل ضد ${trapTargetPlayer.name} (اضغط للإلغاء)`
+                              : `${cardMeta.title} - مفعّل حالياً (اضغط للإلغاء)`;
+                          } else if (isAvailable) {
+                            tooltip = `${cardMeta.title} - اضغط للتفعيل`;
+                          } else {
+                            tooltip = `${cardMeta.title} - تم استخدامها مسبقاً`;
+                          }
+
+                          return (
+                            <button
+                              key={`${cardKey}-${cIdx}`}
+                              type="button"
+                              className={`assist-badge-circle ${isPending ? 'active-pending' : (isAvailable ? 'available' : 'used')}`}
+                              onClick={() => {
+                                if (isUsed) {
+                                  setBoardToast('تم استخدام هذه الوسيلة مسبقاً!');
+                                  return;
+                                }
+                                if (isPending) {
+                                  handleFfaCancelCard(cardKey, player.id);
+                                  return;
+                                }
+                                handleFfaCardClick(cardMeta, player);
+                              }}
+                              title={tooltip}
+                              aria-label={`${cardMeta.title} - ${player.name} - ${isPending ? 'مفعّلة (اضغط للإلغاء)' : (isAvailable ? 'متاحة' : 'مستخدمة')}`}
+                              disabled={isUsed}
+                            >
+                              <TacticalCardIcon id={cardKey} size={20} />
+                              {isPending && <span className="assist-pulse-dot" aria-hidden="true" />}
+                              {isPending && <span className="cancel-badge-x" aria-hidden="true">✕</span>}
+                            </button>
+                          );
+                        });
+                      })()}
                     </div>
                   </div>
                 </div>
@@ -1119,8 +1169,74 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
         )}
       </footer>
 
-      {/* Floating Active Effect Banner on GameBoard (when pre-question cards are active) */}
-      {(boardPendingEffects.double || boardPendingEffects.shield || boardPendingEffects.trap || boardPendingEffects.freeze) && (
+      {/* Floating Active Effect Banner on GameBoard for FFA (when pre-question cards are active) */}
+      {isFfa && !session.active_question && session.pending_card_effects && (session.pending_card_effects.double || session.pending_card_effects.shield || session.pending_card_effects.trap || session.pending_card_effects.freeze) && (
+        <div className="board-active-effect-banner">
+          <div className="banner-content">
+            {session.pending_card_effects.double && (
+              <span className="effect-tag double" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <Flame size={14} />
+                <span>دبل النقاط مفعّل</span>
+                <button
+                  type="button"
+                  className="btn-cancel-pending-effect"
+                  onClick={() => handleFfaCancelCard('double', session.pending_card_effects.double_activator_id || session.current_turn)}
+                  title="إلغاء تفعيل دبل النقاط"
+                >
+                  إلغاء ✕
+                </button>
+              </span>
+            )}
+            {session.pending_card_effects.shield && (
+              <span className="effect-tag shield" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <Shield size={14} />
+                <span>درع الحماية مفعّل</span>
+                <button
+                  type="button"
+                  className="btn-cancel-pending-effect"
+                  onClick={() => handleFfaCancelCard('shield', session.pending_card_effects.shield_activator_id || session.current_turn)}
+                  title="إلغاء تفعيل درع الحماية"
+                >
+                  إلغاء ✕
+                </button>
+              </span>
+            )}
+            {session.pending_card_effects.freeze && (
+              <span className="effect-tag freeze" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <Snowflake size={14} />
+                <span>تجميد الخصم مفعّل</span>
+                <button
+                  type="button"
+                  className="btn-cancel-pending-effect"
+                  onClick={() => handleFfaCancelCard('freeze', session.pending_card_effects.freeze_activator_id || session.current_turn)}
+                  title="إلغاء تفعيل تجميد الخصم"
+                >
+                  إلغاء ✕
+                </button>
+              </span>
+            )}
+            {session.pending_card_effects.trap && (
+              <span className="effect-tag trap" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <Bomb size={14} />
+                <span>
+                  فخ منصوب {session.pending_card_effects.trap_target_id ? `ضد ${(session.players || []).find(p => p.id === session.pending_card_effects.trap_target_id)?.name || 'الخصم'}` : ''}
+                </span>
+                <button
+                  type="button"
+                  className="btn-cancel-pending-effect"
+                  onClick={() => handleFfaCancelCard('trap', session.pending_card_effects.trap_placer_id)}
+                  title="إلغاء تفعيل الفخ"
+                >
+                  إلغاء ✕
+                </button>
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Floating Active Effect Banner on GameBoard for Team Mode (when pre-question cards are active) */}
+      {!isFfa && (boardPendingEffects.double || boardPendingEffects.shield || boardPendingEffects.trap || boardPendingEffects.freeze) && (
         <div className="board-active-effect-banner">
           <div className="banner-content">
             {boardPendingEffects.double && (
