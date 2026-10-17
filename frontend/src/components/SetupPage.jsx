@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Shuffle, Check, ArrowRight, ArrowLeft, Lock, Search, Dices, ListOrdered } from 'lucide-react';
+import { Shuffle, Check, ArrowRight, ArrowLeft, Lock, Search, Dices, ListOrdered, AlertCircle } from 'lucide-react';
 import { ALL_CATEGORIES, TACTICAL_CARDS } from '../data/categories';
 import CategoryIllustration from './CategoryIllustration';
 import TacticalCardIcon from './TacticalCardIcon';
@@ -36,28 +36,43 @@ function SetupPage({ onStartGame, onBack }) {
   const [firstPlayerSelectionMethod, setFirstPlayerSelectionMethod] = useState(null);
   const [starterPlayerId, setStarterPlayerId] = useState(null);
 
+  // Validation & UX Feedback States
+  const [categoryError, setCategoryError] = useState(null);
+  const [teamCardError, setTeamCardError] = useState(null); // { team: 'A' | 'B', message: string } | null
+  const [ffaCardError, setFfaCardError] = useState(null); // { playerIndex: number, message: string } | null
+  const [invalidPlayerIndices, setInvalidPlayerIndices] = useState([]); // number[]
+  const [missingStarterSelection, setMissingStarterSelection] = useState(false);
+  const [emptyTeamCardSide, setEmptyTeamCardSide] = useState(null); // 'A' | 'B' | 'both' | null
+  const [formError, setFormError] = useState(null); // string | null
+
   const toggleCategory = (cat) => {
     if (cat.locked) {
-      alert('هذه الفئة قيد الإعداد والتجهيز وستتوفر قريباً! ✨');
+      setCategoryError('هذه الفئة قيد الإعداد والتجهيز وستتوفر قريباً! ✨');
       return;
     }
     const catId = cat.id;
     if (selectedCategories.includes(catId)) {
       if (selectedCategories.length <= 1) {
-        alert('يجب الإبقاء على فئة واحدة على الأقل!');
+        setCategoryError('يجب الإبقاء على فئة واحدة على الأقل للمباراة!');
         return;
       }
+      setCategoryError(null);
+      setFormError(null);
       setSelectedCategories(selectedCategories.filter(id => id !== catId));
     } else {
       if (selectedCategories.length >= 6) {
-        alert('الحد الأقصى هو ٦ فئات للعبة!');
+        setCategoryError('الحد الأقصى هو ٦ فئات للمباراة!');
         return;
       }
+      setCategoryError(null);
+      setFormError(null);
       setSelectedCategories([...selectedCategories, catId]);
     }
   };
 
   const selectRandomCategories = () => {
+    setCategoryError(null);
+    setFormError(null);
     const playable = allCategories.filter(c => !c.locked);
     const shuffled = [...playable].sort(() => 0.5 - Math.random());
     setSelectedCategories(shuffled.slice(0, 6).map(c => c.id));
@@ -65,11 +80,17 @@ function SetupPage({ onStartGame, onBack }) {
 
   const toggleTeamACard = (cardId) => {
     if (teamACards.includes(cardId)) {
+      if (teamCardError?.team === 'A') setTeamCardError(null);
       setTeamACards(teamACards.filter(c => c !== cardId));
     } else {
       if (teamACards.length >= 3) {
-        alert('الحد الأقصى هو ٣ وسائل مساعدة لكل فريق!');
+        setTeamCardError({ team: 'A', message: 'الحد الأقصى هو ٣ وسائل مساعدة لكل فريق!' });
         return;
+      }
+      if (teamCardError?.team === 'A') setTeamCardError(null);
+      if (emptyTeamCardSide === 'A' || emptyTeamCardSide === 'both') {
+        setEmptyTeamCardSide(emptyTeamCardSide === 'both' ? 'B' : null);
+        if (teamBCards.length > 0) setFormError(null);
       }
       setTeamACards([...teamACards, cardId]);
     }
@@ -77,11 +98,17 @@ function SetupPage({ onStartGame, onBack }) {
 
   const toggleTeamBCard = (cardId) => {
     if (teamBCards.includes(cardId)) {
+      if (teamCardError?.team === 'B') setTeamCardError(null);
       setTeamBCards(teamBCards.filter(c => c !== cardId));
     } else {
       if (teamBCards.length >= 3) {
-        alert('الحد الأقصى هو ٣ وسائل مساعدة لكل فريق!');
+        setTeamCardError({ team: 'B', message: 'الحد الأقصى هو ٣ وسائل مساعدة لكل فريق!' });
         return;
+      }
+      if (teamCardError?.team === 'B') setTeamCardError(null);
+      if (emptyTeamCardSide === 'B' || emptyTeamCardSide === 'both') {
+        setEmptyTeamCardSide(emptyTeamCardSide === 'both' ? 'A' : null);
+        if (teamACards.length > 0) setFormError(null);
       }
       setTeamBCards([...teamBCards, cardId]);
     }
@@ -92,17 +119,27 @@ function SetupPage({ onStartGame, onBack }) {
       if (idx !== playerIndex) return p;
       const currentCards = p.cards || [];
       if (currentCards.includes(cardId)) {
+        if (ffaCardError?.playerIndex === playerIndex) setFfaCardError(null);
         return { ...p, cards: currentCards.filter(c => c !== cardId) };
       }
       if (currentCards.length >= 3) {
-        alert('الحد الأقصى هو ٣ وسائل مساعدة لكل لاعب!');
+        setFfaCardError({ playerIndex, message: 'الحد الأقصى هو ٣ وسائل مساعدة لكل لاعب!' });
         return p;
       }
+      if (ffaCardError?.playerIndex === playerIndex) setFfaCardError(null);
+      setFormError(null);
       return { ...p, cards: [...currentCards, cardId] };
     }));
   };
 
   const handleFfaPlayerNameChange = (playerIndex, newName) => {
+    if (invalidPlayerIndices.includes(playerIndex)) {
+      const updated = invalidPlayerIndices.filter(i => i !== playerIndex);
+      setInvalidPlayerIndices(updated);
+      if (updated.length === 0 && formError === 'يرجى إدخال اسم لكل لاعب!') {
+        setFormError(null);
+      }
+    }
     setFfaPlayers(prev => prev.map((p, idx) => idx === playerIndex ? { ...p, name: newName } : p));
   };
 
@@ -112,36 +149,51 @@ function SetupPage({ onStartGame, onBack }) {
     const picked = active[randomIndex];
     setFirstPlayerSelectionMethod('random');
     setStarterPlayerId(picked.id);
+    setMissingStarterSelection(false);
+    if (formError?.includes('طريقة اختيار اللاعب الأول')) setFormError(null);
   };
 
   const handleSelectFirstPlayerOrder = () => {
     const active = ffaPlayers.slice(0, ffaPlayerCount);
     setFirstPlayerSelectionMethod('order');
     setStarterPlayerId(active[0]?.id);
+    setMissingStarterSelection(false);
+    if (formError?.includes('طريقة اختيار اللاعب الأول')) setFormError(null);
   };
 
   const handleStart = (e) => {
     e.preventDefault();
     if (selectedCategories.length === 0) {
-      alert('يرجى اختيار فئة واحدة على الأقل');
+      setCategoryError('يرجى اختيار فئة واحدة على الأقل للمباراة');
+      setFormError('يرجى اختيار فئة واحدة على الأقل قبل بدء المباراة');
       return;
     }
     if (gameMode === 'ffa') {
       const activePlayers = ffaPlayers.slice(0, ffaPlayerCount);
-      for (const p of activePlayers) {
-        if (!p.name.trim()) {
-          alert('يرجى إدخال اسم لكل لاعب!');
-          return;
-        }
+      const emptyNameIndices = [];
+      activePlayers.forEach((p, idx) => {
+        if (!p.name.trim()) emptyNameIndices.push(idx);
+      });
+      if (emptyNameIndices.length > 0) {
+        setInvalidPlayerIndices(emptyNameIndices);
+        setFormError('يرجى إدخال اسم لكل لاعب!');
+        return;
+      }
+      for (let idx = 0; idx < activePlayers.length; idx++) {
+        const p = activePlayers[idx];
         if (!p.cards || p.cards.length === 0) {
-          alert(`يرجى اختيار كارت واحد على الأقل لـ ${p.name}`);
+          setFfaCardError({ playerIndex: idx, message: `يرجى اختيار كارت واحد على الأقل لـ ${p.name}` });
+          setFormError(`يرجى اختيار كارت واحد على الأقل لـ ${p.name}`);
           return;
         }
       }
       if (!firstPlayerSelectionMethod || !starterPlayerId) {
-        alert('يرجى تحديد طريقة اختيار اللاعب الأول (القرعة العشوائية أو حسب الترتيب) قبل بدء اللعبة!');
+        setMissingStarterSelection(true);
+        setFormError('يرجى تحديد طريقة اختيار اللاعب الأول (القرعة العشوائية أو حسب الترتيب) قبل بدء اللعبة!');
         return;
       }
+      // Valid FFA submission
+      setFormError(null);
       onStartGame({
         gameMode: 'ffa',
         players: activePlayers.map(p => ({
@@ -160,9 +212,13 @@ function SetupPage({ onStartGame, onBack }) {
 
     // Legacy Team Mode
     if (teamACards.length === 0 || teamBCards.length === 0) {
-      alert('يرجى اختيار كارت واحد على الأقل لكل فريق');
+      const emptySide = (teamACards.length === 0 && teamBCards.length === 0) ? 'both' : (teamACards.length === 0 ? 'A' : 'B');
+      setEmptyTeamCardSide(emptySide);
+      setFormError('يرجى اختيار كارت واحد على الأقل لكل فريق');
       return;
     }
+    // Valid Team submission
+    setFormError(null);
     onStartGame(teamAName, teamBName, teamACards, teamBCards, selectedCategories, gameName);
   };
 
@@ -213,6 +269,28 @@ function SetupPage({ onStartGame, onBack }) {
           <p className="section-subtitle">
             تم اختيار ({selectedCategories.length} / ٦) فئات للمباراة
           </p>
+          {categoryError && (
+            <div
+              role="alert"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '8px',
+                background: '#fef2f2',
+                border: '1.5px solid #f87171',
+                color: '#991b1b',
+                borderRadius: '999px',
+                padding: '6px 18px',
+                marginTop: '10px',
+                fontSize: '0.92rem',
+                fontWeight: 700,
+                boxShadow: '0 2px 8px rgba(239, 68, 68, 0.12)'
+              }}
+            >
+              <AlertCircle size={16} />
+              <span>{categoryError}</span>
+            </div>
+          )}
         </div>
 
         {/* Toolbar */}
@@ -349,7 +427,15 @@ function SetupPage({ onStartGame, onBack }) {
           <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '32px', gap: '14px', flexWrap: 'wrap' }}>
             <button
               type="button"
-              onClick={() => setGameMode('teams')}
+              onClick={() => {
+                setGameMode('teams');
+                setFormError(null);
+                setTeamCardError(null);
+                setFfaCardError(null);
+                setInvalidPlayerIndices([]);
+                setMissingStarterSelection(false);
+                setEmptyTeamCardSide(null);
+              }}
               style={{
                 padding: '10px 24px',
                 borderRadius: '999px',
@@ -370,7 +456,15 @@ function SetupPage({ onStartGame, onBack }) {
             </button>
             <button
               type="button"
-              onClick={() => setGameMode('ffa')}
+              onClick={() => {
+                setGameMode('ffa');
+                setFormError(null);
+                setTeamCardError(null);
+                setFfaCardError(null);
+                setInvalidPlayerIndices([]);
+                setMissingStarterSelection(false);
+                setEmptyTeamCardSide(null);
+              }}
               style={{
                 padding: '10px 24px',
                 borderRadius: '999px',
@@ -417,7 +511,12 @@ function SetupPage({ onStartGame, onBack }) {
                     <button
                       key={count}
                       type="button"
-                      onClick={() => setFfaPlayerCount(count)}
+                      onClick={() => {
+                        setFfaPlayerCount(count);
+                        setFormError(null);
+                        setFfaCardError(null);
+                        setInvalidPlayerIndices([]);
+                      }}
                       style={{
                         padding: '6px 20px',
                         borderRadius: '999px',
@@ -461,8 +560,15 @@ function SetupPage({ onStartGame, onBack }) {
                           value={player.name}
                           onChange={(e) => handleFfaPlayerNameChange(pIdx, e.target.value)}
                           placeholder={`اسم اللاعب ${pIdx + 1}`}
+                          style={invalidPlayerIndices.includes(pIdx) ? { borderColor: '#ef4444', background: '#fef2f2' } : {}}
                           required
                         />
+                        {invalidPlayerIndices.includes(pIdx) && (
+                          <div style={{ color: '#dc2626', fontSize: '0.82rem', fontWeight: 700, marginTop: '6px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                            <AlertCircle size={14} />
+                            <span>يرجى إدخال اسم للاعب</span>
+                          </div>
+                        )}
                       </div>
 
                       <div>
@@ -470,6 +576,28 @@ function SetupPage({ onStartGame, onBack }) {
                           <span>اختر وسائل المساعدة:</span>
                           <span style={{ color: player.color }}>({(player.cards || []).length} / ٣)</span>
                         </div>
+
+                        {ffaCardError?.playerIndex === pIdx && (
+                          <div
+                            role="alert"
+                            style={{
+                              color: '#dc2626',
+                              background: '#fef2f2',
+                              border: '1px solid #fca5a5',
+                              borderRadius: '8px',
+                              padding: '4px 10px',
+                              fontSize: '0.82rem',
+                              fontWeight: 700,
+                              marginBottom: '8px',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '6px'
+                            }}
+                          >
+                            <AlertCircle size={14} />
+                            <span>{ffaCardError.message}</span>
+                          </div>
+                        )}
 
                         <div className="tactical-cards-row">
                           {availableCards.map(c => {
@@ -505,12 +633,13 @@ function SetupPage({ onStartGame, onBack }) {
 
                 {/* Step 2.5: First Player Selection */}
                 <div className="ffa-starter-selection-section" style={{
-                  background: '#f8fafc',
-                  border: '2px dashed #cbd5e1',
+                  background: missingStarterSelection ? '#fff5f5' : '#f8fafc',
+                  border: missingStarterSelection ? '2px solid #ef4444' : '2px dashed #cbd5e1',
                   borderRadius: '20px',
                   padding: '24px',
                   marginBottom: '32px',
-                  textAlign: 'center'
+                  textAlign: 'center',
+                  boxShadow: missingStarterSelection ? '0 0 0 3px rgba(239, 68, 68, 0.15)' : 'none'
                 }}>
                   <div style={{ marginBottom: '16px' }}>
                     <h3 style={{ fontSize: '1.25rem', fontWeight: 900, color: '#1e293b', marginBottom: '6px' }}>
@@ -520,6 +649,28 @@ function SetupPage({ onStartGame, onBack }) {
                       اختر طريقة بدء الجولة الأولى لتحديد من يفتتح لوحة الأسئلة:
                     </p>
                   </div>
+
+                  {missingStarterSelection && (
+                    <div
+                      role="alert"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '8px',
+                        background: '#fee2e2',
+                        border: '1px solid #f87171',
+                        color: '#991b1b',
+                        borderRadius: '999px',
+                        padding: '6px 16px',
+                        marginBottom: '14px',
+                        fontSize: '0.9rem',
+                        fontWeight: 800
+                      }}
+                    >
+                      <AlertCircle size={16} />
+                      <span>يرجى تحديد طريقة اختيار اللاعب الأول قبل بدء اللعبة!</span>
+                    </div>
+                  )}
 
                   <div style={{ display: 'flex', justifyContent: 'center', gap: '16px', flexWrap: 'wrap', marginBottom: '16px' }}>
                     {/* Option A: Random Draw */}
@@ -647,6 +798,50 @@ function SetupPage({ onStartGame, onBack }) {
                       <span style={{ color: '#dc2626' }}>({teamACards.length} / ٣)</span>
                     </div>
 
+                    {teamCardError?.team === 'A' && (
+                      <div
+                        role="alert"
+                        style={{
+                          color: '#dc2626',
+                          background: '#fef2f2',
+                          border: '1px solid #fca5a5',
+                          borderRadius: '8px',
+                          padding: '4px 10px',
+                          fontSize: '0.82rem',
+                          fontWeight: 700,
+                          marginBottom: '8px',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px'
+                        }}
+                      >
+                        <AlertCircle size={14} />
+                        <span>{teamCardError.message}</span>
+                      </div>
+                    )}
+
+                    {(emptyTeamCardSide === 'A' || emptyTeamCardSide === 'both') && (
+                      <div
+                        role="alert"
+                        style={{
+                          color: '#dc2626',
+                          background: '#fef2f2',
+                          border: '1px solid #fca5a5',
+                          borderRadius: '8px',
+                          padding: '4px 10px',
+                          fontSize: '0.82rem',
+                          fontWeight: 700,
+                          marginBottom: '8px',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px'
+                        }}
+                      >
+                        <AlertCircle size={14} />
+                        <span>يرجى اختيار كارت واحد على الأقل لهذا الفريق</span>
+                      </div>
+                    )}
+
                     <div className="tactical-cards-row">
                       {availableCards.map(c => {
                         const isPicked = teamACards.includes(c.id);
@@ -706,6 +901,50 @@ function SetupPage({ onStartGame, onBack }) {
                       <span style={{ color: '#d97706' }}>({teamBCards.length} / ٣)</span>
                     </div>
 
+                    {teamCardError?.team === 'B' && (
+                      <div
+                        role="alert"
+                        style={{
+                          color: '#b45309',
+                          background: '#fffbeb',
+                          border: '1px solid #fcd34d',
+                          borderRadius: '8px',
+                          padding: '4px 10px',
+                          fontSize: '0.82rem',
+                          fontWeight: 700,
+                          marginBottom: '8px',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px'
+                        }}
+                      >
+                        <AlertCircle size={14} />
+                        <span>{teamCardError.message}</span>
+                      </div>
+                    )}
+
+                    {(emptyTeamCardSide === 'B' || emptyTeamCardSide === 'both') && (
+                      <div
+                        role="alert"
+                        style={{
+                          color: '#b45309',
+                          background: '#fffbeb',
+                          border: '1px solid #fcd34d',
+                          borderRadius: '8px',
+                          padding: '4px 10px',
+                          fontSize: '0.82rem',
+                          fontWeight: 700,
+                          marginBottom: '8px',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px'
+                        }}
+                      >
+                        <AlertCircle size={14} />
+                        <span>يرجى اختيار كارت واحد على الأقل لهذا الفريق</span>
+                      </div>
+                    )}
+
                     <div className="tactical-cards-row">
                       {availableCards.map(c => {
                         const isPicked = teamBCards.includes(c.id);
@@ -735,6 +974,31 @@ function SetupPage({ onStartGame, onBack }) {
                     </div>
                   </div>
                 </div>
+              </div>
+            )}
+
+            {/* Form-Level Error Banner */}
+            {formError && (
+              <div
+                role="alert"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '8px',
+                  background: '#fef2f2',
+                  border: '1.5px solid #ef4444',
+                  borderRadius: '16px',
+                  padding: '12px 20px',
+                  marginBottom: '20px',
+                  color: '#b91c1c',
+                  fontWeight: 800,
+                  fontSize: '1rem',
+                  boxShadow: '0 2px 8px rgba(239, 68, 68, 0.15)'
+                }}
+              >
+                <AlertCircle size={20} />
+                <span>{formError}</span>
               </div>
             )}
 

@@ -257,7 +257,6 @@ export function QuestionModal({
           });
           setSwappedQuestion(newQ);
           setFfaTimeLeft(FFA_TIMERS.PRIMARY_DURATION);
-          setModalToast('تم استبدال السؤال بسؤال جديد من نفس الفئة!');
         } else {
           setModalToast('تعذر استبدال السؤال!');
         }
@@ -269,7 +268,6 @@ export function QuestionModal({
       if (res.success) {
         setSession(res.session);
         setShowAiHint(true);
-        setModalToast('تم تفعيل «اسأل الـAi» وظهور التلميح 🤖');
       }
     } else if (cardId === 'expert') {
       const res = activateFfaSessionCard(session, { cardId: 'expert', playerId });
@@ -361,14 +359,12 @@ export function QuestionModal({
       const newQ = onSwapQuestion?.(currentQuestion, question);
       if (newQ) {
         setSwappedQuestion(newQ);
-        setModalToast('تم استبدال السؤال بسؤال جديد من نفس الفئة!');
         onUseCard?.('swap', isTeamA ? 'Team A' : 'Team B');
       } else {
         setModalToast('لا يوجد سؤال بديل متاح في نفس الفئة');
       }
     } else if (cardId === 'ai' && !showAiHint) {
       setShowAiHint(true);
-      setModalToast('تم تفعيل «اسأل الـAi» وظهور التلميح');
       onUseCard?.('ai', isTeamA ? 'Team A' : 'Team B');
     } else if (cardId === 'expert') {
       setTimeLeft(prev => prev + 30);

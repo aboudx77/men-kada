@@ -381,8 +381,6 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
     if (validation.cardType === 'trap') {
       setBoardPendingEffects(prev => {
         const next = !prev.trap;
-        const msg = typeof validation.toastMessage === 'function' ? validation.toastMessage(next) : validation.toastMessage;
-        setBoardToast(msg);
         return {
           ...prev,
           trap: next,
@@ -396,22 +394,16 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
     if (card.id === 'double') {
       setBoardPendingEffects(prev => {
         const next = !prev.double;
-        setBoardToast(next ? 'تم تفعيل دبل النقاط! اختر سؤالك الآن من اللوحة لمضاعفته' : 'تم إلغاء تفعيل دبل النقاط');
         return { ...prev, double: next };
       });
     } else if (card.id === 'shield') {
       setBoardPendingEffects(prev => {
         const next = !prev.shield;
-        const msg = typeof validation.toastMessage === 'function'
-          ? validation.toastMessage(next)
-          : (next ? '🛡️ تم تفعيل درع الحماية وإبطال فخ الخصم!' : 'تم إلغاء تفعيل درع الحماية');
-        setBoardToast(msg);
         return { ...prev, shield: next };
       });
     } else if (card.id === 'freeze') {
       setBoardPendingEffects(prev => {
         const next = !prev.freeze;
-        setBoardToast(next ? 'تم تفعيل تجميد الخصم! لن يستطيع الخصم محاولة سرقة سؤالك' : 'تم إلغاء تفعيل تجميد الخصم');
         return { ...prev, freeze: next };
       });
     }
@@ -466,7 +458,6 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
       const cancelRes = cancelPendingFfaCard(session, { cardId: 'trap', playerId: player.id });
       if (cancelRes.success) {
         setSession(cancelRes.session);
-        setBoardToast('تم إلغاء تفعيل الفخ واستعادة البطاقة');
       }
       return;
     }
