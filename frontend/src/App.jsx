@@ -14,6 +14,7 @@ import {
   getStoredSession,
   clearStoredSession
 } from './services/sessionService';
+import { createLocalFfaSession } from './features/game/logic/ffaSessionModel';
 
 function AppContent({ hasClerk, isSignedIn, user, openSignIn: _openSignIn, onLocalLogin }) {
   const [currentView, setCurrentView] = useState(() => getStoredSession().view);
@@ -49,6 +50,18 @@ function AppContent({ hasClerk, isSignedIn, user, openSignIn: _openSignIn, onLoc
     setCurrentView('game');
   }, []);
 
+  const executeStartFfaGame = useCallback(async (config) => {
+    const newSession = createLocalFfaSession({
+      players: config.players,
+      selectedCategories: config.selectedCategories,
+      gameName: config.gameName,
+      firstPlayerSelectionMethod: config.firstPlayerSelectionMethod,
+      starterPlayerId: config.starterPlayerId
+    });
+    setSession(newSession);
+    setCurrentView('game');
+  }, []);
+
   // Auto-launch match when user completes sign in
   useEffect(() => {
     if (!isSignedIn || !pendingGameConfig) return;
@@ -56,10 +69,14 @@ function AppContent({ hasClerk, isSignedIn, user, openSignIn: _openSignIn, onLoc
     const t = setTimeout(() => {
       setPendingGameConfig(null);
       setAuthModalOpen(false);
-      executeStartGame(cfg.teamA, cfg.teamB, cfg.cardsA, cfg.cardsB, cfg.selectedCategories, cfg.gameName);
+      if (cfg.gameMode === 'ffa') {
+        executeStartFfaGame(cfg);
+      } else {
+        executeStartGame(cfg.teamA, cfg.teamB, cfg.cardsA, cfg.cardsB, cfg.selectedCategories, cfg.gameName);
+      }
     }, 0);
     return () => clearTimeout(t);
-  }, [isSignedIn, pendingGameConfig, executeStartGame]);
+  }, [isSignedIn, pendingGameConfig, executeStartGame, executeStartFfaGame]);
 
   const openRules = () => setModalState({ isOpen: true, tab: 'rules' });
   const openCards = () => setModalState({ isOpen: true, tab: 'cards' });
@@ -76,13 +93,22 @@ function AppContent({ hasClerk, isSignedIn, user, openSignIn: _openSignIn, onLoc
     setCurrentView('landing');
   };
 
-  const startGame = async (teamA, teamB, cardsA, cardsB, selectedCategories, gameName) => {
+  const startGame = async (configOrTeamA, teamB, cardsA, cardsB, selectedCategories, gameName) => {
+    if (typeof configOrTeamA === 'object' && configOrTeamA !== null && configOrTeamA.gameMode === 'ffa') {
+      if (isSignedIn) {
+        await executeStartFfaGame(configOrTeamA);
+        return;
+      }
+      setPendingGameConfig(configOrTeamA);
+      setAuthModalOpen(true);
+      return;
+    }
     if (isSignedIn) {
-      await executeStartGame(teamA, teamB, cardsA, cardsB, selectedCategories, gameName);
+      await executeStartGame(configOrTeamA, teamB, cardsA, cardsB, selectedCategories, gameName);
       return;
     }
     // Only ask for sign-in when the user actually clicks to start the game
-    setPendingGameConfig({ teamA, teamB, cardsA, cardsB, selectedCategories, gameName });
+    setPendingGameConfig({ teamA: configOrTeamA, teamB, cardsA, cardsB, selectedCategories, gameName });
     setAuthModalOpen(true);
   };
 
@@ -181,7 +207,11 @@ function AppContent({ hasClerk, isSignedIn, user, openSignIn: _openSignIn, onLoc
           if (pendingGameConfig) {
             const cfg = pendingGameConfig;
             setPendingGameConfig(null);
-            await executeStartGame(cfg.teamA, cfg.teamB, cfg.cardsA, cfg.cardsB, cfg.selectedCategories, cfg.gameName);
+            if (cfg.gameMode === 'ffa') {
+              await executeStartFfaGame(cfg);
+            } else {
+              await executeStartGame(cfg.teamA, cfg.teamB, cfg.cardsA, cfg.cardsB, cfg.selectedCategories, cfg.gameName);
+            }
           }
         }}
       />

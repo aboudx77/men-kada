@@ -17,7 +17,15 @@ if (!supabaseUrl || !supabaseKey) {
 const supabase = createClient(supabaseUrl, supabaseKey);
 
 async function seedData() {
-  const dataPath = path.join(__dirname, 'syrian_trivia_questions.json');
+  const rootDataPath = path.join(__dirname, 'syrian_trivia_questions.json');
+  const fallbackDataPath = path.join(__dirname, 'frontend', 'src', 'data', 'questions.json');
+  const dataPath = fs.existsSync(rootDataPath) ? rootDataPath : fallbackDataPath;
+
+  if (!fs.existsSync(dataPath)) {
+    console.error("No questions dataset found to seed.");
+    return;
+  }
+
   const rawData = fs.readFileSync(dataPath, 'utf8');
   const questionsList = JSON.parse(rawData);
 
@@ -29,8 +37,9 @@ async function seedData() {
     return;
   }
 
-  // Format questions for Supabase insertion
+  // Format questions for Supabase insertion with preserved original IDs
   const formattedQuestions = questionsList.map(q => ({
+    id: q.id,
     category: q.category,
     points: q.points,
     question_text: q.question,
@@ -39,15 +48,20 @@ async function seedData() {
     ai_hint: q.ai_hint || ''
   }));
 
-  console.log(`Inserting ${formattedQuestions.length} questions...`);
+  console.log(`Inserting ${formattedQuestions.length} questions in batches...`);
   
-  const { data, error } = await supabase.from('questions').insert(formattedQuestions);
-
-  if (error) {
-    console.error("Error inserting questions:", error);
-  } else {
-    console.log("Successfully seeded questions into Supabase!");
+  // Insert in batches of 50 to avoid payload limits
+  const BATCH_SIZE = 50;
+  for (let i = 0; i < formattedQuestions.length; i += BATCH_SIZE) {
+    const batch = formattedQuestions.slice(i, i + BATCH_SIZE);
+    const { error } = await supabase.from('questions').insert(batch);
+    if (error) {
+      console.error(`Error inserting batch ${i} - ${i + batch.length}:`, error);
+      return;
+    }
   }
+
+  console.log("Successfully seeded all questions into Supabase with original IDs!");
 }
 
 seedData();

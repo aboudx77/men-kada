@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "oxlint",
-    "test": "node --test src/tests/session-persistence.test.mjs src/tests/hooks.test.mjs src/tests/card-rules.test.mjs src/tests/invariants.test.mjs",
+    "test": "node --test src/tests/session-persistence.test.mjs src/tests/hooks.test.mjs src/tests/card-rules.test.mjs src/tests/invariants.test.mjs src/tests/ffa-rules.test.mjs src/tests/ffa-lifecycle.test.mjs src/tests/ffa-session.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

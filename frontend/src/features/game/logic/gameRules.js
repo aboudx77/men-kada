@@ -219,3 +219,98 @@ export function calculateScoreResult({
 export function getNextTurn(currentTurn) {
   return currentTurn === 'Team A' ? 'Team B' : 'Team A';
 }
+
+/**
+ * Switches the active turn in Free-for-All mode in cyclic sequential order.
+ * Returns the next player's ID, looping back to the first player after the last.
+ * Pure function: does not mutate the players array.
+ *
+ * Fallback behavior:
+ * - If currentTurnId is not found in the players list, it defaults deterministically
+ *   to the first player's ID (players[0]?.id), providing a safe initial turn assignment.
+ * - If players is empty or not an array, it returns currentTurnId safely.
+ *
+ * @param {string} currentTurnId - ID of current player (e.g. 'player_1')
+ * @param {Array<Object>} [players=[]] - List of player objects ({ id, name, ... })
+ * @returns {string} ID of next player in sequence
+ */
+export function getNextPlayerTurn(currentTurnId, players = []) {
+  if (!Array.isArray(players) || players.length === 0) {
+    return currentTurnId;
+  }
+  const currentIndex = players.findIndex(p => p && p.id === currentTurnId);
+  if (currentIndex === -1) {
+    return players[0]?.id ?? currentTurnId;
+  }
+  const nextIndex = (currentIndex + 1) % players.length;
+  return players[nextIndex]?.id ?? currentTurnId;
+}
+
+/**
+ * Calculates updated player scores after an answer resolution in Free-for-All mode.
+ * Pure function: Does not mutate the input players array or inner player objects.
+ *
+ * Rules & Invariants:
+ * - Unaffected players are returned by identity without cloning, preventing unnecessary state churn.
+ * - Winner receives awardPoints added to their score.
+ * - If winnerPlayerId and penalizedPlayerId are identical (trapped player answers correctly),
+ *   the trap penalty is neutralized (resolvedPenalty = 0), awarding full points without penalty deduction.
+ * - When winner and penalized players are distinct, winner gets awardPoints and penalized player incurs penaltyPoints.
+ * - Penalized player incurs penaltyPoints deducted from their score (can drop into negative values).
+ * - Finite number validation: awardPoints and penaltyPoints must be finite positive numbers.
+ *   Values such as NaN, Infinity, -Infinity, negative numbers, or non-numeric types are strictly rejected (evaluated as 0).
+ * - If winnerPlayerId or penalizedPlayerId does not match any player, unaffected scores are returned safely.
+ *
+ * @param {Object} params
+ * @param {Array<Object>} [params.players=[]] - Array of player objects ({ id, score, ... })
+ * @param {string|null} [params.winnerPlayerId=null] - ID of player who answered correctly
+ * @param {string|null} [params.penalizedPlayerId=null] - ID of player incurring trap penalty
+ * @param {number} [params.awardPoints=0] - Points to award to winnerPlayerId (must be positive finite number)
+ * @param {number} [params.penaltyPoints=0] - Points to deduct from penalizedPlayerId (must be positive finite number)
+ * @returns {Array<Object>} Fresh array of player objects with updated scores
+ */
+export function calculateFfaScoreResult({
+  players = [],
+  winnerPlayerId = null,
+  penalizedPlayerId = null,
+  awardPoints = 0,
+  penaltyPoints = 0
+} = {}) {
+  if (!Array.isArray(players)) return [];
+
+  const resolvedAward = typeof awardPoints === 'number' && Number.isFinite(awardPoints) && awardPoints > 0
+    ? awardPoints
+    : 0;
+  const rawPenalty = typeof penaltyPoints === 'number' && Number.isFinite(penaltyPoints) && penaltyPoints > 0
+    ? penaltyPoints
+    : 0;
+  const resolvedPenalty = (winnerPlayerId && penalizedPlayerId && winnerPlayerId === penalizedPlayerId)
+    ? 0
+    : rawPenalty;
+
+  return players.map(player => {
+    if (!player || typeof player !== 'object') return player;
+
+    let delta = 0;
+    if (winnerPlayerId && player.id === winnerPlayerId) {
+      delta += resolvedAward;
+    }
+    if (penalizedPlayerId && player.id === penalizedPlayerId) {
+      delta -= resolvedPenalty;
+    }
+
+    if (delta === 0) {
+      // Unaffected player: retain exact object reference without cloning
+      return player;
+    }
+
+    const currentScore = typeof player.score === 'number' && Number.isFinite(player.score)
+      ? player.score
+      : 0;
+
+    return {
+      ...player,
+      score: currentScore + delta
+    };
+  });
+}

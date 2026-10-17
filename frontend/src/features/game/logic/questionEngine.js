@@ -216,7 +216,8 @@ export function buildBoardColumns({
  * @param {Array<Object>} options.boardColumns
  * @param {Array<Object>} options.allQuestions
  * @param {Array<number|string>} options.usedQuestions
- * @param {string} options.teamSide
+ * @param {string} [options.teamSide='Team A']
+ * @param {boolean} [options.isFfa=false]
  * @param {number[]} [options.recentlySeenIds]
  * @returns {Object|null}
  */
@@ -227,6 +228,7 @@ export function findSwapQuestionCandidate({
   allQuestions = [],
   usedQuestions = [],
   teamSide = 'Team A',
+  isFfa = false,
   recentlySeenIds = getRecentlySeenQuestionIds()
 }) {
   if (!currentQuestion) return null;
@@ -247,20 +249,40 @@ export function findSwapQuestionCandidate({
     originalQuestion?.originalDbId
   ].filter(Boolean)));
 
+  const matchesId = (candidateId, targetId) => {
+    if (candidateId == null || targetId == null) return false;
+    if (candidateId === targetId) return true;
+    const strCandidate = String(candidateId);
+    const strTarget = String(targetId);
+    if (strCandidate === strTarget) return true;
+    const cleanTarget = strTarget.replace(/-team[AB]$/i, '');
+    if (strCandidate === cleanTarget) return true;
+    const numCandidate = Number(candidateId);
+    const numTarget = Number(cleanTarget);
+    return Number.isFinite(numCandidate) && Number.isFinite(numTarget) && numCandidate === numTarget;
+  };
+
+  const isExcluded = (candidate) => {
+    const cid = candidate.id;
+    if (matchesId(cid, currentQuestion?.id)) return true;
+    if (matchesId(cid, originalQuestion?.id)) return true;
+    if (matchesId(cid, currentQuestion?.originalDbId)) return true;
+    if (matchesId(cid, originalQuestion?.originalDbId)) return true;
+    if (boardQuestionIds.some(bid => matchesId(cid, bid))) return true;
+    if (updatedUsed.some(uid => matchesId(cid, uid))) return true;
+    return false;
+  };
+
   const candidates = allQuestions.filter(q =>
-    q.category === currentQuestion.category &&
-    q.id !== currentQuestion?.id &&
-    q.id !== originalQuestion?.id &&
-    !boardQuestionIds.includes(q.id) &&
-    !updatedUsed.includes(q.id)
+    q.category === currentQuestion.category && !isExcluded(q)
   );
 
-  const samePoints = candidates.filter(q => q.points === currentQuestion.points);
+  const samePoints = candidates.filter(q => Number(q.points) === Number(currentQuestion.points));
   const pool = samePoints.length > 0
     ? samePoints
     : (candidates.length > 0
       ? candidates
-      : allQuestions.filter(q => q.category === currentQuestion.category && q.id !== currentQuestion?.id && !boardQuestionIds.includes(q.id)));
+      : allQuestions.filter(q => q.category === currentQuestion.category && !isExcluded(q)));
 
   const freshPool = pool.filter(q => !recentlySeenIds.includes(Number(q.id)));
   const finalPool = freshPool.length > 0 ? freshPool : pool;
@@ -270,11 +292,15 @@ export function findSwapQuestionCandidate({
   const picked = finalPool[Math.floor(Math.random() * finalPool.length)];
   if (!picked) return null;
 
+  // In FFA mode or when teamSide is 'ffa', NEVER append team suffixes like -teamB
+  const isTeamB = !isFfa && teamSide === 'Team B';
+  const cleanId = isTeamB ? `${picked.id}-teamB` : picked.id;
+
   return {
     ...picked,
-    id: teamSide === 'Team B' ? `${picked.id}-teamB` : picked.id,
+    id: cleanId,
     originalDbId: picked.id,
     tileId: originalTileId,
-    teamSide: teamSide
+    teamSide: isFfa ? (originalQuestion?.teamSide || currentQuestion?.teamSide || 'ffa') : teamSide
   };
 }

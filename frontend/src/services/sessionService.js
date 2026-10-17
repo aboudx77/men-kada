@@ -5,6 +5,9 @@
  */
 
 import { supabase } from '../lib/supabase.js';
+import { isFfaSession, restoreFfaSession, normalizeFfaSessionState } from '../features/game/logic/ffaSessionModel.js';
+
+export { isFfaSession, restoreFfaSession, normalizeFfaSessionState };
 
 export const SESSION_STORAGE_KEY = 'men_kada_active_session';
 export const VIEW_STORAGE_KEY = 'men_kada_current_view';
@@ -221,7 +224,9 @@ export function getStoredSession() {
     const savedView = sessionStorage.getItem(VIEW_STORAGE_KEY);
     const savedSession = sessionStorage.getItem(SESSION_STORAGE_KEY);
     if (savedView === 'game' && savedSession) {
-      return { session: JSON.parse(savedSession), view: 'game' };
+      const parsed = JSON.parse(savedSession);
+      const session = isFfaSession(parsed) ? restoreFfaSession(parsed) : parsed;
+      return { session, view: 'game' };
     }
   } catch {
     // sessionStorage unavailable

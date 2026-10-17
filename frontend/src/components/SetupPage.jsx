@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Shuffle, Check, ArrowRight, ArrowLeft, Lock, Search } from 'lucide-react';
+import { Shuffle, Check, ArrowRight, ArrowLeft, Lock, Search, Dices, ListOrdered } from 'lucide-react';
 import { ALL_CATEGORIES, TACTICAL_CARDS } from '../data/categories';
 import CategoryIllustration from './CategoryIllustration';
 import TacticalCardIcon from './TacticalCardIcon';
@@ -23,6 +23,18 @@ function SetupPage({ onStartGame, onBack }) {
   // Cards selected for each team (defaults to 3 each)
   const [teamACards, setTeamACards] = useState(['double', 'shield', 'steal']);
   const [teamBCards, setTeamBCards] = useState(['double', 'trap', 'expert']);
+
+  // FFA Mode States
+  const [gameMode, setGameMode] = useState('teams'); // 'teams' | 'ffa'
+  const [ffaPlayerCount, setFfaPlayerCount] = useState(3); // 3 | 4
+  const [ffaPlayers, setFfaPlayers] = useState([
+    { id: 'player_1', name: 'لاعب 1', cards: ['double', 'shield', 'steal'], color: '#8b5cf6' },
+    { id: 'player_2', name: 'لاعب 2', cards: ['double', 'trap', 'expert'], color: '#10b981' },
+    { id: 'player_3', name: 'لاعب 3', cards: ['swap', 'ai', 'double'], color: '#f59e0b' },
+    { id: 'player_4', name: 'لاعب 4', cards: ['freeze', 'steal', 'shield'], color: '#f43f5e' }
+  ]);
+  const [firstPlayerSelectionMethod, setFirstPlayerSelectionMethod] = useState(null);
+  const [starterPlayerId, setStarterPlayerId] = useState(null);
 
   const toggleCategory = (cat) => {
     if (cat.locked) {
@@ -75,12 +87,78 @@ function SetupPage({ onStartGame, onBack }) {
     }
   };
 
+  const toggleFfaPlayerCard = (playerIndex, cardId) => {
+    setFfaPlayers(prev => prev.map((p, idx) => {
+      if (idx !== playerIndex) return p;
+      const currentCards = p.cards || [];
+      if (currentCards.includes(cardId)) {
+        return { ...p, cards: currentCards.filter(c => c !== cardId) };
+      }
+      if (currentCards.length >= 3) {
+        alert('الحد الأقصى هو ٣ وسائل مساعدة لكل لاعب!');
+        return p;
+      }
+      return { ...p, cards: [...currentCards, cardId] };
+    }));
+  };
+
+  const handleFfaPlayerNameChange = (playerIndex, newName) => {
+    setFfaPlayers(prev => prev.map((p, idx) => idx === playerIndex ? { ...p, name: newName } : p));
+  };
+
+  const handleSelectFirstPlayerRandom = () => {
+    const active = ffaPlayers.slice(0, ffaPlayerCount);
+    const randomIndex = Math.floor(Math.random() * active.length);
+    const picked = active[randomIndex];
+    setFirstPlayerSelectionMethod('random');
+    setStarterPlayerId(picked.id);
+  };
+
+  const handleSelectFirstPlayerOrder = () => {
+    const active = ffaPlayers.slice(0, ffaPlayerCount);
+    setFirstPlayerSelectionMethod('order');
+    setStarterPlayerId(active[0]?.id);
+  };
+
   const handleStart = (e) => {
     e.preventDefault();
     if (selectedCategories.length === 0) {
       alert('يرجى اختيار فئة واحدة على الأقل');
       return;
     }
+    if (gameMode === 'ffa') {
+      const activePlayers = ffaPlayers.slice(0, ffaPlayerCount);
+      for (const p of activePlayers) {
+        if (!p.name.trim()) {
+          alert('يرجى إدخال اسم لكل لاعب!');
+          return;
+        }
+        if (!p.cards || p.cards.length === 0) {
+          alert(`يرجى اختيار كارت واحد على الأقل لـ ${p.name}`);
+          return;
+        }
+      }
+      if (!firstPlayerSelectionMethod || !starterPlayerId) {
+        alert('يرجى تحديد طريقة اختيار اللاعب الأول (القرعة العشوائية أو حسب الترتيب) قبل بدء اللعبة!');
+        return;
+      }
+      onStartGame({
+        gameMode: 'ffa',
+        players: activePlayers.map(p => ({
+          id: p.id,
+          name: p.name.trim(),
+          score: 0,
+          cards: [...p.cards]
+        })),
+        firstPlayerSelectionMethod,
+        starterPlayerId,
+        selectedCategories,
+        gameName
+      });
+      return;
+    }
+
+    // Legacy Team Mode
     if (teamACards.length === 0 || teamBCards.length === 0) {
       alert('يرجى اختيار كارت واحد على الأقل لكل فريق');
       return;
@@ -108,7 +186,7 @@ function SetupPage({ onStartGame, onBack }) {
         </p>
 
         {/* Back button */}
-        <button 
+        <button
           onClick={onBack}
           style={{
             background: 'rgba(255, 255, 255, 0.2)',
@@ -146,7 +224,7 @@ function SetupPage({ onStartGame, onBack }) {
 
           <div className="filter-pills">
             {['الكل', 'شخصيات', 'أمثال', 'دراما', 'جغرافيا', 'مطبخ', 'سبيستون', 'رياضة', 'طرب', 'تراث', 'تاريخ'].map((filter) => (
-              <button 
+              <button
                 key={filter}
                 className={`filter-btn ${activeFilter === filter ? 'active' : ''}`}
                 onClick={() => setActiveFilter(filter)}
@@ -158,7 +236,7 @@ function SetupPage({ onStartGame, onBack }) {
 
           <div style={{ minWidth: '220px', position: 'relative', display: 'flex', alignItems: 'center' }}>
             <Search size={16} style={{ position: 'absolute', right: '14px', color: '#94a3b8', pointerEvents: 'none' }} />
-            <input 
+            <input
               type="text"
               placeholder="ابحث عن فئة..."
               value={searchQuery}
@@ -181,8 +259,8 @@ function SetupPage({ onStartGame, onBack }) {
             const isSelected = selectedCategories.includes(cat.id);
             const isLocked = !!cat.locked;
             return (
-              <div 
-                key={cat.id} 
+              <div
+                key={cat.id}
                 className={`category-card ${isSelected && !isLocked ? 'selected' : ''} ${isLocked ? 'locked-category' : ''}`}
                 role={isLocked ? undefined : 'checkbox'}
                 aria-checked={isSelected}
@@ -224,7 +302,7 @@ function SetupPage({ onStartGame, onBack }) {
 
                 {/* Seen Jeem Dark Tooltip Popover */}
                 {activeTooltipId === cat.id && (
-                  <div 
+                  <div
                     className="category-tooltip-popover"
                     onClick={(e) => e.stopPropagation()}
                   >
@@ -254,11 +332,63 @@ function SetupPage({ onStartGame, onBack }) {
           })}
         </div>
 
-        {/* Step 2: Team Setup ("حدد معلومات الفرق") */}
+        {/* Step 2: Game Mode & Team/Player Setup */}
         <div className="setup-container">
-          <div className="section-header" style={{ marginBottom: '32px' }}>
-            <h2 className="section-title">حدد معلومات الفرق</h2>
-            <p className="section-subtitle">أدخل أسماء الفرق واختر ٣ وسائل مساعدة استراتيجية لكل فريق</p>
+          <div className="section-header" style={{ marginBottom: '24px' }}>
+            <h2 className="section-title">
+              {gameMode === 'ffa' ? 'إعداد التحدي الفردي (Free-for-All)' : 'حدد معلومات الفرق'}
+            </h2>
+            <p className="section-subtitle">
+              {gameMode === 'ffa'
+                ? 'تنافس فردي مباشر بين ۳ إلى ٤ لاعبين، اختر وسائل المساعدة والأسماء لكل لاعب'
+                : 'أدخل أسماء الفرق واختر ٣ وسائل مساعدة استراتيجية لكل فريق'}
+            </p>
+          </div>
+
+          {/* Mode Switcher */}
+          <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '32px', gap: '14px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => setGameMode('teams')}
+              style={{
+                padding: '10px 24px',
+                borderRadius: '999px',
+                border: '2px solid',
+                borderColor: gameMode === 'teams' ? 'var(--syrian-green, #007a3d)' : '#cbd5e1',
+                background: gameMode === 'teams' ? 'var(--syrian-green, #007a3d)' : '#ffffff',
+                color: gameMode === 'teams' ? '#ffffff' : '#475569',
+                fontWeight: 800,
+                cursor: 'pointer',
+                fontSize: '1rem',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '8px',
+                boxShadow: gameMode === 'teams' ? '0 4px 14px rgba(0, 122, 61, 0.25)' : 'none'
+              }}
+            >
+              <span>👥 نمط الفرق (فريقين)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setGameMode('ffa')}
+              style={{
+                padding: '10px 24px',
+                borderRadius: '999px',
+                border: '2px solid',
+                borderColor: gameMode === 'ffa' ? '#8b5cf6' : '#cbd5e1',
+                background: gameMode === 'ffa' ? '#8b5cf6' : '#ffffff',
+                color: gameMode === 'ffa' ? '#ffffff' : '#475569',
+                fontWeight: 800,
+                cursor: 'pointer',
+                fontSize: '1rem',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '8px',
+                boxShadow: gameMode === 'ffa' ? '0 4px 14px rgba(139, 92, 246, 0.25)' : 'none'
+              }}
+            >
+              <span>🎯 نمط فردي (Free-for-All)</span>
+            </button>
           </div>
 
           <form onSubmit={handleStart}>
@@ -267,7 +397,7 @@ function SetupPage({ onStartGame, onBack }) {
               <label style={{ display: 'block', textAlign: 'center', fontWeight: 800, marginBottom: '8px', color: 'var(--text-secondary)' }}>
                 اسم اللعبة / السهرة
               </label>
-              <input 
+              <input
                 type="text"
                 className="pill-input"
                 placeholder="اسم اللعبة"
@@ -277,130 +407,340 @@ function SetupPage({ onStartGame, onBack }) {
               />
             </div>
 
-            {/* Teams Grid */}
-            <div className="teams-grid">
-              {/* Team 1 (Right) */}
-              <div className="team-setup-card team-a">
-                <div className="team-setup-header">
-                  <span className="team-setup-title" style={{ color: '#dc2626' }}>
-                    الفريق الأول
-                  </span>
-                  <span style={{ fontSize: '0.9rem', color: '#dc2626', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                    <span className="team-indicator-dot red" aria-hidden="true" />
-                    <span>اللون الأحمر</span>
-                  </span>
+            {gameMode === 'ffa' ? (
+              /* FFA Mode Player Setup */
+              <div>
+                {/* Player Count Toggle */}
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '12px', marginBottom: '28px' }}>
+                  <span style={{ fontWeight: 800, color: 'var(--text-secondary)' }}>عدد اللاعبين:</span>
+                  {[3, 4].map(count => (
+                    <button
+                      key={count}
+                      type="button"
+                      onClick={() => setFfaPlayerCount(count)}
+                      style={{
+                        padding: '6px 20px',
+                        borderRadius: '999px',
+                        border: '2px solid',
+                        borderColor: ffaPlayerCount === count ? '#8b5cf6' : '#cbd5e1',
+                        background: ffaPlayerCount === count ? '#8b5cf6' : '#ffffff',
+                        color: ffaPlayerCount === count ? '#ffffff' : '#475569',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                        fontSize: '0.95rem'
+                      }}
+                    >
+                      {count} لاعبين
+                    </button>
+                  ))}
                 </div>
 
-                <div style={{ marginBottom: '20px' }}>
-                  <input 
-                    type="text"
-                    className="pill-input"
-                    value={teamAName}
-                    onChange={(e) => setTeamAName(e.target.value)}
-                    placeholder="اسم الفريق الأول"
-                    required
-                  />
+                {/* FFA Players Grid */}
+                <div style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+                  gap: '20px',
+                  marginBottom: '32px'
+                }}>
+                  {ffaPlayers.slice(0, ffaPlayerCount).map((player, pIdx) => (
+                    <div key={player.id} className="team-setup-card" style={{ borderColor: `${player.color}40`, borderTopWidth: '4px', borderTopColor: player.color }}>
+                      <div className="team-setup-header">
+                        <span className="team-setup-title" style={{ color: player.color }}>
+                          {`اللاعب ${pIdx + 1}`}
+                        </span>
+                        <span style={{ fontSize: '0.85rem', color: player.color, fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                          <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: player.color, display: 'inline-block' }} aria-hidden="true" />
+                          <span>شارة فردية</span>
+                        </span>
+                      </div>
+
+                      <div style={{ marginBottom: '18px' }}>
+                        <input
+                          type="text"
+                          className="pill-input"
+                          value={player.name}
+                          onChange={(e) => handleFfaPlayerNameChange(pIdx, e.target.value)}
+                          placeholder={`اسم اللاعب ${pIdx + 1}`}
+                          required
+                        />
+                      </div>
+
+                      <div>
+                        <div className="tactical-cards-title">
+                          <span>اختر وسائل المساعدة:</span>
+                          <span style={{ color: player.color }}>({(player.cards || []).length} / ٣)</span>
+                        </div>
+
+                        <div className="tactical-cards-row">
+                          {availableCards.map(c => {
+                            const isPicked = (player.cards || []).includes(c.id);
+                            return (
+                              <div
+                                key={c.id}
+                                className={`tactical-card-pill ${isPicked ? 'selected' : ''}`}
+                                role="checkbox"
+                                aria-checked={isPicked}
+                                tabIndex={0}
+                                aria-label={`${c.name} - ${c.desc} - ${isPicked ? 'مختارة' : 'غير مختارة'}`}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    toggleFfaPlayerCard(pIdx, c.id);
+                                  }
+                                }}
+                                onClick={() => toggleFfaPlayerCard(pIdx, c.id)}
+                                title={c.desc}
+                              >
+                                <span className="card-icon"><TacticalCardIcon id={c.id} size={22} /></span>
+                                <span className="card-name">{c.name}</span>
+                                {isPicked && <span style={{ fontSize: '0.7rem', color: player.color, fontWeight: 800 }}>✓</span>}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
                 </div>
 
-                <div>
-                  <div className="tactical-cards-title">
-                    <span>اختر ٣ وسائل مساعدة:</span>
-                    <span style={{ color: '#dc2626' }}>({teamACards.length} / ٣)</span>
+                {/* Step 2.5: First Player Selection */}
+                <div className="ffa-starter-selection-section" style={{
+                  background: '#f8fafc',
+                  border: '2px dashed #cbd5e1',
+                  borderRadius: '20px',
+                  padding: '24px',
+                  marginBottom: '32px',
+                  textAlign: 'center'
+                }}>
+                  <div style={{ marginBottom: '16px' }}>
+                    <h3 style={{ fontSize: '1.25rem', fontWeight: 900, color: '#1e293b', marginBottom: '6px' }}>
+                      تحديد اللاعب البادئ بالدور الأول
+                    </h3>
+                    <p style={{ fontSize: '0.95rem', color: '#64748b' }}>
+                      اختر طريقة بدء الجولة الأولى لتحديد من يفتتح لوحة الأسئلة:
+                    </p>
                   </div>
 
-                  <div className="tactical-cards-row">
-                    {availableCards.map(c => {
-                      const isPicked = teamACards.includes(c.id);
-                      return (
-                        <div 
-                          key={c.id} 
-                          className={`tactical-card-pill ${isPicked ? 'selected' : ''}`}
-                          role="checkbox"
-                          aria-checked={isPicked}
-                          tabIndex={0}
-                          aria-label={`${c.name} - ${c.desc} - ${isPicked ? 'مختارة' : 'غير مختارة'}`}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              toggleTeamACard(c.id);
-                            }
+                  <div style={{ display: 'flex', justifyContent: 'center', gap: '16px', flexWrap: 'wrap', marginBottom: '16px' }}>
+                    {/* Option A: Random Draw */}
+                    <button
+                      type="button"
+                      onClick={handleSelectFirstPlayerRandom}
+                      style={{
+                        padding: '12px 24px',
+                        borderRadius: '16px',
+                        border: '2px solid',
+                        borderColor: firstPlayerSelectionMethod === 'random' ? '#8b5cf6' : '#cbd5e1',
+                        background: firstPlayerSelectionMethod === 'random' ? '#f5f3ff' : '#ffffff',
+                        color: firstPlayerSelectionMethod === 'random' ? '#6d28d9' : '#334155',
+                        fontWeight: 800,
+                        fontSize: '1rem',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '10px',
+                        boxShadow: firstPlayerSelectionMethod === 'random' ? '0 4px 12px rgba(139, 92, 246, 0.2)' : 'none',
+                        transition: 'all 0.2s ease'
+                      }}
+                    >
+                      <Dices size={20} color={firstPlayerSelectionMethod === 'random' ? '#6d28d9' : '#64748b'} />
+                      <span>الخيار أ: القرعة العشوائية</span>
+                    </button>
+
+                    {/* Option B: Player Order */}
+                    <button
+                      type="button"
+                      onClick={handleSelectFirstPlayerOrder}
+                      style={{
+                        padding: '12px 24px',
+                        borderRadius: '16px',
+                        border: '2px solid',
+                        borderColor: firstPlayerSelectionMethod === 'order' ? '#007a3d' : '#cbd5e1',
+                        background: firstPlayerSelectionMethod === 'order' ? '#f0fdf4' : '#ffffff',
+                        color: firstPlayerSelectionMethod === 'order' ? '#007a3d' : '#334155',
+                        fontWeight: 800,
+                        fontSize: '1rem',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '10px',
+                        boxShadow: firstPlayerSelectionMethod === 'order' ? '0 4px 12px rgba(0, 122, 61, 0.2)' : 'none',
+                        transition: 'all 0.2s ease'
+                      }}
+                    >
+                      <ListOrdered size={20} color={firstPlayerSelectionMethod === 'order' ? '#007a3d' : '#64748b'} />
+                      <span>الخيار ب: حسب ترتيب اللاعبين</span>
+                    </button>
+                  </div>
+
+                  {/* Result Announcement */}
+                  {starterPlayerId && (
+                    <div style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      padding: '10px 20px',
+                      background: '#ffffff',
+                      border: '1.5px solid #22c55e',
+                      borderRadius: '999px',
+                      color: '#15803d',
+                      fontWeight: 800,
+                      fontSize: '1.05rem',
+                      boxShadow: '0 2px 8px rgba(34, 197, 94, 0.2)'
+                    }}>
+                      <span>اللاعب الذي سيبدأ الدور الأول:</span>
+                      <strong style={{ color: ffaPlayers.find(p => p.id === starterPlayerId)?.color || '#15803d', fontSize: '1.15rem' }}>
+                        {ffaPlayers.find(p => p.id === starterPlayerId)?.name || 'اللاعب الأول'}
+                      </strong>
+                      {firstPlayerSelectionMethod === 'random' && (
+                        <button
+                          type="button"
+                          onClick={handleSelectFirstPlayerRandom}
+                          style={{
+                            background: 'none',
+                            border: 'none',
+                            color: '#6d28d9',
+                            cursor: 'pointer',
+                            fontSize: '0.85rem',
+                            fontWeight: 700,
+                            textDecoration: 'underline',
+                            marginRight: '6px'
                           }}
-                          onClick={() => toggleTeamACard(c.id)}
-                          title={c.desc}
                         >
-                          <span className="card-icon"><TacticalCardIcon id={c.id} size={22} /></span>
-                          <span className="card-name">{c.name}</span>
-                          {isPicked && <span style={{ fontSize: '0.7rem', color: '#dc2626', fontWeight: 800 }}>✓</span>}
-                        </div>
-                      );
-                    })}
+                          (إعادة السحب 🎲)
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+
+              /* Two-Team Mode Grid */
+              <div className="teams-grid">
+                {/* Team 1 (Right) */}
+                <div className="team-setup-card team-a">
+                  <div className="team-setup-header">
+                    <span className="team-setup-title" style={{ color: '#dc2626' }}>
+                      الفريق الأول
+                    </span>
+                    <span style={{ fontSize: '0.9rem', color: '#dc2626', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                      <span className="team-indicator-dot red" aria-hidden="true" />
+                      <span>اللون الأحمر</span>
+                    </span>
+                  </div>
+
+                  <div style={{ marginBottom: '20px' }}>
+                    <input
+                      type="text"
+                      className="pill-input"
+                      value={teamAName}
+                      onChange={(e) => setTeamAName(e.target.value)}
+                      placeholder="اسم الفريق الأول"
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <div className="tactical-cards-title">
+                      <span>اختر ٣ وسائل مساعدة:</span>
+                      <span style={{ color: '#dc2626' }}>({teamACards.length} / ٣)</span>
+                    </div>
+
+                    <div className="tactical-cards-row">
+                      {availableCards.map(c => {
+                        const isPicked = teamACards.includes(c.id);
+                        return (
+                          <div
+                            key={c.id}
+                            className={`tactical-card-pill ${isPicked ? 'selected' : ''}`}
+                            role="checkbox"
+                            aria-checked={isPicked}
+                            tabIndex={0}
+                            aria-label={`${c.name} - ${c.desc} - ${isPicked ? 'مختارة' : 'غير مختارة'}`}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                toggleTeamACard(c.id);
+                              }
+                            }}
+                            onClick={() => toggleTeamACard(c.id)}
+                            title={c.desc}
+                          >
+                            <span className="card-icon"><TacticalCardIcon id={c.id} size={22} /></span>
+                            <span className="card-name">{c.name}</span>
+                            {isPicked && <span style={{ fontSize: '0.7rem', color: '#dc2626', fontWeight: 800 }}>✓</span>}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Team 2 (Left) */}
+                <div className="team-setup-card team-b">
+                  <div className="team-setup-header">
+                    <span className="team-setup-title" style={{ color: '#d97706' }}>
+                      الفريق الثاني
+                    </span>
+                    <span style={{ fontSize: '0.9rem', color: '#d97706', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                      <span className="team-indicator-dot amber" aria-hidden="true" />
+                      <span>اللون الأصفر</span>
+                    </span>
+                  </div>
+
+                  <div style={{ marginBottom: '20px' }}>
+                    <input
+                      type="text"
+                      className="pill-input"
+                      value={teamBName}
+                      onChange={(e) => setTeamBName(e.target.value)}
+                      placeholder="اسم الفريق الثاني"
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <div className="tactical-cards-title">
+                      <span>اختر ٣ وسائل مساعدة:</span>
+                      <span style={{ color: '#d97706' }}>({teamBCards.length} / ٣)</span>
+                    </div>
+
+                    <div className="tactical-cards-row">
+                      {availableCards.map(c => {
+                        const isPicked = teamBCards.includes(c.id);
+                        return (
+                          <div
+                            key={c.id}
+                            className={`tactical-card-pill ${isPicked ? 'selected' : ''}`}
+                            role="checkbox"
+                            aria-checked={isPicked}
+                            tabIndex={0}
+                            aria-label={`${c.name} - ${c.desc} - ${isPicked ? 'مختارة' : 'غير مختارة'}`}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                toggleTeamBCard(c.id);
+                              }
+                            }}
+                            onClick={() => toggleTeamBCard(c.id)}
+                            title={c.desc}
+                          >
+                            <span className="card-icon"><TacticalCardIcon id={c.id} size={22} /></span>
+                            <span className="card-name">{c.name}</span>
+                            {isPicked && <span style={{ fontSize: '0.7rem', color: '#d97706', fontWeight: 800 }}>✓</span>}
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
               </div>
-
-              {/* Team 2 (Left) */}
-              <div className="team-setup-card team-b">
-                <div className="team-setup-header">
-                  <span className="team-setup-title" style={{ color: '#d97706' }}>
-                    الفريق الثاني
-                  </span>
-                  <span style={{ fontSize: '0.9rem', color: '#d97706', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                    <span className="team-indicator-dot amber" aria-hidden="true" />
-                    <span>اللون الأصفر</span>
-                  </span>
-                </div>
-
-                <div style={{ marginBottom: '20px' }}>
-                  <input 
-                    type="text"
-                    className="pill-input"
-                    value={teamBName}
-                    onChange={(e) => setTeamBName(e.target.value)}
-                    placeholder="اسم الفريق الثاني"
-                    required
-                  />
-                </div>
-
-                <div>
-                  <div className="tactical-cards-title">
-                    <span>اختر ٣ وسائل مساعدة:</span>
-                    <span style={{ color: '#d97706' }}>({teamBCards.length} / ٣)</span>
-                  </div>
-
-                  <div className="tactical-cards-row">
-                    {availableCards.map(c => {
-                      const isPicked = teamBCards.includes(c.id);
-                      return (
-                        <div 
-                          key={c.id} 
-                          className={`tactical-card-pill ${isPicked ? 'selected' : ''}`}
-                          role="checkbox"
-                          aria-checked={isPicked}
-                          tabIndex={0}
-                          aria-label={`${c.name} - ${c.desc} - ${isPicked ? 'مختارة' : 'غير مختارة'}`}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              toggleTeamBCard(c.id);
-                            }
-                          }}
-                          onClick={() => toggleTeamBCard(c.id)}
-                          title={c.desc}
-                        >
-                          <span className="card-icon"><TacticalCardIcon id={c.id} size={22} /></span>
-                          <span className="card-name">{c.name}</span>
-                          {isPicked && <span style={{ fontSize: '0.7rem', color: '#d97706', fontWeight: 800 }}>✓</span>}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            </div>
+            )}
 
             {/* Submit Start Game Button */}
             <button type="submit" className="btn-start-game" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
-              <span>بدء التحدي الآن</span>
+              <span>{gameMode === 'ffa' ? 'بدء التحدي الفردي الآن (Free-for-All)' : 'بدء التحدي الآن'}</span>
               <ArrowLeft size={20} />
             </button>
           </form>

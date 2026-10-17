@@ -1,21 +1,24 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { 
-  Shuffle, 
-  Trophy, 
-  LogOut, 
-  LayoutGrid, 
-  ArrowRight, 
-  Maximize, 
-  Minimize, 
-  RotateCcw, 
-  Flame, 
-  Shield, 
-  Snowflake, 
-  Bomb 
+import {
+  Shuffle,
+  Trophy,
+  LogOut,
+  LayoutGrid,
+  ArrowRight,
+  Maximize,
+  Minimize,
+  RotateCcw,
+  Flame,
+  Shield,
+  Snowflake,
+  Bomb,
+  CheckCircle2,
+  X
 } from 'lucide-react';
 import TacticalCardIcon from './TacticalCardIcon';
 import QuestionModal from './QuestionModal';
 import ConfirmModal from './ConfirmModal';
+import { useModalBehavior } from '../hooks/useModalBehavior';
 import { CategoryIllustration } from './CategoryIllustration';
 import { getCategoryShortName, TACTICAL_CARDS_MAP } from '../data/categories';
 import logoMain from '../assets/logo-transparent.webp';
@@ -29,17 +32,26 @@ import {
   calculateRemainingPoints,
   checkVictoryCondition,
   calculateScoreResult,
-  getNextTurn
+  getNextTurn,
+  getNextPlayerTurn
 } from '../features/game/logic/gameRules';
+import {
+  isFfaSession,
+  openFfaQuestionInSession,
+  activateFfaSessionCard,
+  cancelPendingFfaCard,
+  cancelFfaActiveQuestion
+} from '../features/game/logic/ffaSessionModel';
 import { validateBoardCardActivation } from '../features/game/logic/cardRules';
 import useFullscreen from '../features/game/hooks/useFullscreen';
 import { updateGameSession } from '../services/sessionService';
 import { fetchQuestionsBank } from '../services/questionService';
 
 function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, onBackToSetup, onExitToHome }) {
+  const isFfa = isFfaSession(session);
   const [boardColumns, setBoardColumns] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [activeQuestion, setActiveQuestion] = useState(null);
+  const [activeQuestion, setActiveQuestion] = useState(() => session?.active_question || null);
   const [showVictory, setShowVictory] = useState(() => session?.status === 'finished');
   const [dismissedVictory, setDismissedVictory] = useState(false);
   const [victoryReason, setVictoryReason] = useState(() => session?.victory_reason || null);
@@ -176,6 +188,30 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
     if (session?.status === 'finished') return;
     const currentUsed = session.used_questions || [];
     const currentUsedTiles = session.used_tiles || [];
+
+    if (isFfa) {
+      const { allBoardDone } = calculateRemainingPoints(
+        boardColumns,
+        currentUsedTiles,
+        currentUsed
+      );
+      if (!showVictory && !dismissedVictory && allBoardDone) {
+        const sorted = [...(session.players || [])].sort((a, b) => (b.score || 0) - (a.score || 0));
+        const winnerName = sorted[0]?.name || 'بطل التحدي';
+        const t = setTimeout(() => {
+          setVictoryReason(`فوز ${winnerName} بالمركز الأول في التحدي الفردي! 🏆`);
+          setShowVictory(true);
+          setSession(prev => ({
+            ...prev,
+            status: 'finished',
+            victory_reason: `فوز ${winnerName}`
+          }));
+        }, 0);
+        return () => clearTimeout(t);
+      }
+      return;
+    }
+
     const curScoreA = session.team_a_score ?? 0;
     const curScoreB = session.team_b_score ?? 0;
 
@@ -213,7 +249,7 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
       }, 0);
       return () => clearTimeout(t);
     }
-  }, [boardColumns, dismissedVictory, session, showVictory, setSession]);
+  }, [boardColumns, dismissedVictory, isFfa, session, showVictory, setSession]);
 
   // Synchronize victory modal if session status changes externally (e.g. Realtime or restore)
   useEffect(() => {
@@ -234,8 +270,8 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
 
   // Handle swap card request from QuestionModal
   const handleSwapQuestion = (currentQ, origQ) => {
-    const originalTileId = origQ?.tileId || activeQuestion?.tileId;
-    const teamSide = activeQuestion?.teamSide || (session.current_turn === 'Team A' ? 'Team A' : 'Team B');
+    const originalTileId = origQ?.tileId || currentQ?.tileId || activeQuestion?.tileId;
+    const teamSide = activeQuestion?.teamSide || currentQ?.teamSide || (session.current_turn === 'Team A' ? 'Team A' : 'Team B');
 
     const nextQ = findSwapQuestionCandidate({
       currentQuestion: currentQ,
@@ -243,7 +279,8 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
       boardColumns,
       allQuestions: allQuestionsList,
       usedQuestions: session.used_questions,
-      teamSide
+      teamSide: isFfa ? 'ffa' : teamSide,
+      isFfa
     });
 
     if (nextQ) {
@@ -251,40 +288,73 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
         saveRecentlySeenQuestionIds([nextQ.originalDbId]);
       }
 
-      const updatedUsed = Array.from(new Set([
-        ...(session.used_questions || []),
-        currentQ?.id,
-        origQ?.id,
-        currentQ?.originalDbId,
-        origQ?.originalDbId
-      ].filter(Boolean)));
+      if (isFfa) {
+        // In FFA mode, update the tile wherever it exists in the unified board (questionsA or questionsB)
+        setBoardColumns(prevCols => prevCols.map(col => {
+          const matchTile = (q) => Boolean(
+            (originalTileId && q.tileId === originalTileId) ||
+            (currentQ?.id != null && (q.id === currentQ.id || String(q.id) === String(currentQ.id))) ||
+            (origQ?.id != null && (q.id === origQ.id || String(q.id) === String(origQ.id)))
+          );
 
-      // Immediately add the replaced question to session used_questions safely
-      setSession(prev => ({
-        ...prev,
-        used_questions: Array.from(new Set([...(prev.used_questions || []), currentQ?.id, origQ?.id].filter(Boolean)))
-      }));
+          const updatedTile = (q) => ({
+            ...nextQ,
+            tileId: q.tileId || originalTileId,
+            originalTileId: q.tileId || originalTileId,
+            originalQuestionId: origQ?.id || currentQ?.id
+          });
 
-      // Update ONLY the active team's column tile! Never touch the other team!
-      setBoardColumns(prevCols => prevCols.map(col => {
-        if (teamSide === 'Team A') {
+          const hasMatchA = (col.questionsA || []).some(matchTile);
+          const hasMatchB = (col.questionsB || []).some(matchTile);
+
+          if (!hasMatchA && !hasMatchB) {
+            return col;
+          }
+
           return {
             ...col,
-            questionsA: (col.questionsA || []).map(q =>
-              (q.tileId === originalTileId || q.id === currentQ?.id) ? nextQ : q
-            )
+            questionsA: (col.questionsA || []).map(q => matchTile(q) ? updatedTile(q) : q),
+            questionsB: (col.questionsB || []).map(q => matchTile(q) ? updatedTile(q) : q)
           };
-        } else {
-          return {
-            ...col,
-            questionsB: (col.questionsB || []).map(q =>
-              (q.tileId === originalTileId || q.id === currentQ?.id) ? nextQ : q
-            )
-          };
-        }
-      }));
+        }));
+      } else {
+        // Preserve legacy Two-Team board column and used_questions mutation:
+        const updatedUsed = Array.from(new Set([
+          ...(session.used_questions || []),
+          currentQ?.id,
+          origQ?.id,
+          currentQ?.originalDbId,
+          origQ?.originalDbId
+        ].filter(Boolean)));
 
-      updateGameSession(session?.id, { used_questions: updatedUsed });
+        // Immediately add the replaced question to session used_questions safely
+        setSession(prev => ({
+          ...prev,
+          used_questions: Array.from(new Set([...(prev.used_questions || []), currentQ?.id, origQ?.id].filter(Boolean)))
+        }));
+
+        // Update ONLY the active team's column tile! Never touch the other team!
+        setBoardColumns(prevCols => prevCols.map(col => {
+          if (teamSide === 'Team A') {
+            return {
+              ...col,
+              questionsA: (col.questionsA || []).map(q =>
+                (q.tileId === originalTileId || q.id === currentQ?.id) ? nextQ : q
+              )
+            };
+          } else {
+            return {
+              ...col,
+              questionsB: (col.questionsB || []).map(q =>
+                (q.tileId === originalTileId || q.id === currentQ?.id) ? nextQ : q
+              )
+            };
+          }
+        }));
+
+        updateGameSession(session?.id, { used_questions: updatedUsed });
+      }
+
       return nextQ;
     }
     return null;
@@ -347,8 +417,119 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
     }
   };
 
+  // FFA Manual Trap Target Selection State
+  const [trapTargetModal, setTrapTargetModal] = useState(null);
+  const [selectedTrapTargetId, setSelectedTrapTargetId] = useState(null);
+
+  const handleCancelTrapTarget = useCallback(() => {
+    setTrapTargetModal(null);
+    setSelectedTrapTargetId(null);
+  }, []);
+
+  useModalBehavior(Boolean(trapTargetModal), handleCancelTrapTarget);
+
+  const handleConfirmTrapTarget = () => {
+    if (!trapTargetModal?.placer || !selectedTrapTargetId) return;
+
+    const placer = trapTargetModal.placer;
+    const targetPlayer = (session.players || []).find(p => p.id === selectedTrapTargetId);
+
+    const res = activateFfaSessionCard(session, {
+      cardId: 'trap',
+      playerId: placer.id,
+      targetPlayerId: selectedTrapTargetId
+    });
+
+    if (res.success) {
+      setSession(res.session);
+      setBoardToast(`💣 تم نصب فخ من ${placer.name} ضد ${targetPlayer?.name || 'اللاعب المحدد'}!`);
+      setTrapTargetModal(null);
+      setSelectedTrapTargetId(null);
+    } else {
+      if (res.reason === 'OPPONENT_ONLY') setBoardToast('الفخ ينصبه لاعب منافس للإيقاع بخصومه!');
+      else if (res.reason === 'CANNOT_TRAP_SELF') setBoardToast('لا يمكن تفخيخ نفسك!');
+      else if (res.reason === 'CARD_NOT_IN_INVENTORY') setBoardToast('تم استخدام هذه الوسيلة مسبقاً!');
+      else setBoardToast('تعذر تفعيل الفخ حالياً');
+      setTrapTargetModal(null);
+      setSelectedTrapTargetId(null);
+    }
+  };
+
+  const handleFfaCardClick = (card, player) => {
+    if (card.id === 'steal' || card.id === 'swap' || card.id === 'ai' || card.id === 'expert') {
+      setBoardToast(`وسيلة «${card.title}» تُستخدم بعد ما تشوف السؤال من داخل نافذة السؤال 💡`);
+      return;
+    }
+
+    // If trap is already pending and was placed by this player: allow canceling and restoring card
+    if (card.id === 'trap' && session.pending_card_effects?.trap && session.pending_card_effects?.trap_placer_id === player.id) {
+      const cancelRes = cancelPendingFfaCard(session, { cardId: 'trap', playerId: player.id });
+      if (cancelRes.success) {
+        setSession(cancelRes.session);
+        setBoardToast('تم إلغاء تفعيل الفخ واستعادة البطاقة');
+      }
+      return;
+    }
+
+    // Open target selection modal for Trap card
+    if (card.id === 'trap') {
+      if (session.pending_card_effects?.trap) {
+        setBoardToast('يوجد فخ منصوب مسبقاً ينتظر دور اللاعب المستهدف!');
+        return;
+      }
+      if (player.id === session.current_turn) {
+        setBoardToast('الفخ ينصبه لاعب منافس للإيقاع بخصومه!');
+        return;
+      }
+      setTrapTargetModal({ placer: player });
+      setSelectedTrapTargetId(null);
+      return;
+    }
+
+    const res = activateFfaSessionCard(session, {
+      cardId: card.id,
+      playerId: player.id,
+      targetPlayerId: card.id === 'shield' ? session.pending_card_effects?.trap_target_id : session.current_turn
+    });
+
+    if (res.success) {
+      setSession(res.session);
+      if (card.id === 'double') setBoardToast(`🔥 تم تفعيل دبل النقاط لـ ${player.name}!`);
+      else if (card.id === 'freeze') setBoardToast(`❄️ تم تفعيل تجميد الخصوم لـ ${player.name}!`);
+      else if (card.id === 'shield') setBoardToast(`🛡️ تم تفعيل درع الحماية لـ ${player.name} وإبطال الفخ!`);
+    } else {
+      if (res.reason === 'PRIMARY_ONLY') setBoardToast('هذه الوسيلة تُستخدم فقط في دورك!');
+      else if (res.reason === 'SHIELD_NO_TRAP') setBoardToast('لا يوجد فخ منصوب لإبطاله بالدرع!');
+      else if (res.reason === 'TRAP_NOT_OPPONENT') setBoardToast('الفخ ينصبه لاعب منافس للإيقاع بصاحب الدور!');
+      else if (res.reason === 'ALREADY_ACTIVE') setBoardToast('هذه الوسيلة مفعّلة مسبقاً لهذا السؤال!');
+      else if (res.reason === 'CARD_NOT_IN_INVENTORY') setBoardToast('تم استخدام هذه الوسيلة مسبقاً!');
+    }
+  };
+
+  const adjustFfaScore = (playerId, delta) => {
+    setSession(prev => ({
+      ...prev,
+      players: (prev.players || []).map(p => p.id === playerId ? { ...p, score: (p.score || 0) + delta } : p)
+    }));
+  };
+
   const handleTileClick = (q, teamSide) => {
     if (isQuestionUsed(q)) return;
+
+    if (isFfa) {
+      if (!q || (!q.question_text && !q.question)) {
+        setBoardToast('تنبيه: محتوى هذا السؤال غير متاح أو تالف!');
+        return;
+      }
+      const sessionWithQ = openFfaQuestionInSession(session, {
+        question: q,
+        primaryPlayerId: session.current_turn,
+        tileId: q.tileId || `${q.category}-${q.points}-${q.id}`
+      });
+      setSession(sessionWithQ);
+      setActiveQuestion(sessionWithQ.active_question);
+      return;
+    }
 
     // Lock tile if not this team's active turn
     if (session.current_turn !== teamSide) return;
@@ -404,6 +585,11 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
 
   // Switch turn manually
   const switchTurn = async () => {
+    if (isFfa) {
+      const nextTurn = getNextPlayerTurn(session.current_turn, session.players);
+      setSession(prev => ({ ...prev, current_turn: nextTurn }));
+      return;
+    }
     setBoardPendingEffects({ double: false, shield: false, trap: false, freeze: false });
     const nextTurn = getNextTurn(session.current_turn);
     const updated = { ...session, current_turn: nextTurn };
@@ -492,8 +678,16 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
     });
   };
 
-  const winningTeam = session.team_a_score >= session.team_b_score ? session.team_a_name : session.team_b_name;
-  const isTie = session.team_a_score === session.team_b_score;
+  const sortedFfaPlayers = isFfa
+    ? [...(session.players || [])].sort((a, b) => (b.score || 0) - (a.score || 0))
+    : [];
+  const ffaWinner = sortedFfaPlayers[0];
+  const winningTeam = isFfa
+    ? (ffaWinner?.name || 'بطل التحدي')
+    : (session.team_a_score >= session.team_b_score ? session.team_a_name : session.team_b_name);
+  const isTie = isFfa
+    ? (sortedFfaPlayers.length > 1 && sortedFfaPlayers[0]?.score === sortedFfaPlayers[1]?.score)
+    : (session.team_a_score === session.team_b_score);
 
   // Build Assists lists
   const teamACardsList = (initialCardsA || []).map((cardKey) => ({
@@ -521,9 +715,12 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
           <img src={logoMain} alt="مين قدا" className="seenjeem-header-logo" />
           <div className="seenjeem-turn-pill">
             <span className="turn-label-text">
-              دور فريق :{' '}
+              {isFfa ? 'دور اللاعب : ' : 'دور فريق : '}
               <strong className="turn-team-name">
-                {session.current_turn === 'Team A' ? (session.team_a_name || 'TEAM 1') : (session.team_b_name || 'TEAM 2')}
+                {isFfa
+                  ? ((session.players || []).find(p => p.id === session.current_turn)?.name || 'اللاعب')
+                  : (session.current_turn === 'Team A' ? (session.team_a_name || 'TEAM 1') : (session.team_b_name || 'TEAM 2'))
+                }
               </strong>
             </span>
             <button
@@ -531,7 +728,7 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
               className="btn-seenjeem-swap"
               onClick={switchTurn}
               title="تبديل الدور يدوياً"
-              aria-label="تبديل الدور يدوياً بين الفريقين"
+              aria-label={isFfa ? "تبديل الدور للاعب التالي" : "تبديل الدور يدوياً بين الفريقين"}
             >
               <Shuffle size={14} />
             </button>
@@ -661,14 +858,14 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
             جاري تجهيز لوحة الأسئلة السورية...
           </div>
         ) : (
-          <div className="seenjeem-unified-grid">
+          <div className={`seenjeem-unified-grid ${isFfa ? 'ffa-grid' : ''}`}>
             {boardColumns.map((col, idx) => (
               <div key={idx} className="seenjeem-category-unit">
                 {/* Right Side: Team A Questions (الفريق الأول - يمين) */}
                 <div className="category-pills-col side-right">
                   {col.questionsA.map((q) => {
                     const used = isQuestionUsed(q);
-                    const isTurn = session.current_turn === 'Team A';
+                    const isTurn = isFfa ? true : (session.current_turn === 'Team A');
                     const locked = !isTurn && !used;
                     return (
                       <button
@@ -676,9 +873,9 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
                         type="button"
                         className={`seenjeem-pill ${used ? 'used' : ''} ${locked ? 'locked-turn' : ''}`}
                         disabled={used}
-                        onClick={() => isTurn && handleTileClick(q, 'Team A')}
-                        title={used ? 'تمت الإجابة' : (locked ? `ليس دور ${session.team_a_name} حالياً` : `${q.points} نقطة - ${session.team_a_name}`)}
-                        aria-label={used ? `سؤال ${col.category} بقيمة ${q.points} نقطة - تمت الإجابة` : (locked ? `سؤال ${col.category} بقيمة ${q.points} نقطة لـ ${session.team_a_name || 'الفريق الأول'} (مغلق، ليس دور الفريق)` : `سؤال ${col.category} بقيمة ${q.points} نقطة لـ ${session.team_a_name || 'الفريق الأول'}`)}
+                        onClick={() => isTurn && handleTileClick(q, isFfa ? 'ffa' : 'Team A')}
+                        title={used ? 'تمت الإجابة' : (locked ? (isFfa ? 'ليس دورك حالياً' : `ليس دور ${session.team_a_name} حالياً`) : (isFfa ? `${q.points} نقطة` : `${q.points} نقطة - ${session.team_a_name}`))}
+                        aria-label={used ? `سؤال ${col.category} بقيمة ${q.points} نقطة - تمت الإجابة` : (locked ? (isFfa ? `سؤال ${col.category} بقيمة ${q.points} نقطة (مغلق)` : `سؤال ${col.category} بقيمة ${q.points} نقطة لـ ${session.team_a_name || 'الفريق الأول'} (مغلق، ليس دور الفريق)`) : (isFfa ? `سؤال ${col.category} بقيمة ${q.points} نقطة` : `سؤال ${col.category} بقيمة ${q.points} نقطة لـ ${session.team_a_name || 'الفريق الأول'}`))}
                       >
                         <span className={used ? 'pill-used-val' : ''}>{q.points}</span>
                       </button>
@@ -700,7 +897,7 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
                 <div className="category-pills-col side-left">
                   {col.questionsB.map((q) => {
                     const used = isQuestionUsed(q);
-                    const isTurn = session.current_turn === 'Team B';
+                    const isTurn = isFfa ? true : (session.current_turn === 'Team B');
                     const locked = !isTurn && !used;
                     return (
                       <button
@@ -708,9 +905,9 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
                         type="button"
                         className={`seenjeem-pill ${used ? 'used' : ''} ${locked ? 'locked-turn' : ''}`}
                         disabled={used}
-                        onClick={() => isTurn && handleTileClick(q, 'Team B')}
-                        title={used ? 'تمت الإجابة' : (locked ? `ليس دور ${session.team_b_name} حالياً` : `${q.points} نقطة - ${session.team_b_name}`)}
-                        aria-label={used ? `سؤال ${col.category} بقيمة ${q.points} نقطة - تمت الإجابة` : (locked ? `سؤال ${col.category} بقيمة ${q.points} نقطة لـ ${session.team_b_name || 'الفريق الثاني'} (مغلق، ليس دور الفريق)` : `سؤال ${col.category} بقيمة ${q.points} نقطة لـ ${session.team_b_name || 'الفريق الثاني'}`)}
+                        onClick={() => isTurn && handleTileClick(q, isFfa ? 'ffa' : 'Team B')}
+                        title={used ? 'تمت الإجابة' : (locked ? (isFfa ? 'ليس دورك حالياً' : `ليس دور ${session.team_b_name} حالياً`) : (isFfa ? `${q.points} نقطة` : `${q.points} نقطة - ${session.team_b_name}`))}
+                        aria-label={used ? `سؤال ${col.category} بقيمة ${q.points} نقطة - تمت الإجابة` : (locked ? (isFfa ? `سؤال ${col.category} بقيمة ${q.points} نقطة (مغلق)` : `سؤال ${col.category} بقيمة ${q.points} نقطة لـ ${session.team_b_name || 'الفريق الثاني'} (مغلق، ليس دور الفريق)`) : (isFfa ? `سؤال ${col.category} بقيمة ${q.points} نقطة` : `سؤال ${col.category} بقيمة ${q.points} نقطة لـ ${session.team_b_name || 'الفريق الثاني'}`))}
                       >
                         <span className={used ? 'pill-used-val' : ''}>{q.points}</span>
                       </button>
@@ -723,112 +920,212 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
         )}
       </main>
 
-      {/* 3. Bottom Teams HUD (Matching Image 3) */}
-      <footer className="seenjeem-bottom-hud">
-        {/* Team 1 (Right Corner - Red: فريق قاسيون) */}
-        <div className={`bottom-team-cluster side-right ${session.current_turn === 'Team A' ? 'turn-active' : ''}`}>
-          <div className="team-capsule-box">
-            <div className="team-capsule team-1-capsule">
-              {session.team_a_name || 'TEAM 1'}
-            </div>
-            <div className="team-score-stepper">
-              <button
-                type="button"
-                className="stepper-circle-btn minus"
-                onClick={() => adjustScore('Team A', -100)}
-                title="خصم 100 نقطة"
-                aria-label={`خصم 100 نقطة من ${session.team_a_name || 'الفريق الأول'}`}
-              >
-                -
-              </button>
-              <span className="stepper-val team-1-score" dir="ltr">{session.team_a_score ?? 0}</span>
-              <button
-                type="button"
-                className="stepper-circle-btn plus"
-                onClick={() => adjustScore('Team A', 100)}
-                title="إضافة 100 نقطة"
-                aria-label={`إضافة 100 نقطة لـ ${session.team_a_name || 'الفريق الأول'}`}
-              >
-                +
-              </button>
-            </div>
-          </div>
+      {/* 3. Bottom Teams HUD (Matching Image 3) or FFA HUD */}
+      <footer className={`seenjeem-bottom-hud ${isFfa ? 'ffa-hud-mode' : ''}`}>
+        {isFfa ? (
+          <div className="ffa-bottom-players-hud">
+            {(session.players || []).map((player, idx) => {
+              const isTurn = session.current_turn === player.id;
+              const playerCards = player.cards || [];
+              const fallbackColors = ['#ef4444', '#f59e0b', '#10b981', '#3b82f6'];
+              const playerColor = player.color || fallbackColors[idx % fallbackColors.length];
 
-          <div className="team-assists-box">
-            <span className="assists-header-text">وسائل المساعدة</span>
-            <div className="assists-badges-list">
-              {teamACardsList.map((card, i) => {
-                const isPending = (session.current_turn === 'Team A' && boardPendingEffects[card.id]) || 
-                                  (session.current_turn === 'Team B' && card.id === 'trap' && boardPendingEffects.trap);
-                return (
+              return (
+                <div key={player.id} className={`ffa-bottom-player-card ${isTurn ? 'turn-active' : ''}`}>
+                  <div className="team-capsule-box">
+                    <div
+                      className="team-capsule"
+                      style={{
+                        backgroundColor: playerColor,
+                        boxShadow: isTurn ? `0 0 14px ${playerColor}` : '0 2px 6px rgba(0,0,0,0.15)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '6px'
+                      }}
+                    >
+                      <span>{player.name}</span>
+                      {session.pending_card_effects?.trap && session.pending_card_effects?.trap_target_id === player.id && (
+                        <span
+                          style={{
+                            backgroundColor: 'rgba(0, 0, 0, 0.35)',
+                            color: '#fef08a',
+                            fontSize: '0.72rem',
+                            padding: '1px 6px',
+                            borderRadius: '8px',
+                            fontWeight: 800
+                          }}
+                          title="مستهدف بفخ لهذا السؤال!"
+                        >
+                          💣 مفخوخ
+                        </span>
+                      )}
+                    </div>
+                    <div className="team-score-stepper">
+                      <button
+                        type="button"
+                        className="stepper-circle-btn minus"
+                        style={{ backgroundColor: playerColor, color: '#ffffff' }}
+                        onClick={() => adjustFfaScore(player.id, -100)}
+                        title="خصم 100 نقطة"
+                        aria-label={`خصم 100 نقطة من ${player.name}`}
+                      >
+                        -
+                      </button>
+                      <span className="stepper-val" dir="ltr">{player.score ?? 0}</span>
+                      <button
+                        type="button"
+                        className="stepper-circle-btn plus"
+                        style={{ backgroundColor: playerColor, color: '#ffffff' }}
+                        onClick={() => adjustFfaScore(player.id, 100)}
+                        title="إضافة 100 نقطة"
+                        aria-label={`إضافة 100 نقطة لـ ${player.name}`}
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="team-assists-box">
+                    <div className="assists-badges-list">
+                      {playerCards.map((cardKey, cIdx) => {
+                        const cardMeta = allCardMeta[cardKey] || { id: cardKey, title: cardKey };
+                        const isPending = (isTurn && session.pending_card_effects?.[cardKey]) ||
+                                          (cardKey === 'trap' && session.pending_card_effects?.trap && session.pending_card_effects?.trap_placer_id === player.id);
+                        const trapTargetPlayer = cardKey === 'trap' && isPending
+                          ? (session.players || []).find(p => p.id === session.pending_card_effects?.trap_target_id)
+                          : null;
+                        const tooltip = isPending
+                          ? (trapTargetPlayer ? `فخ مفعّل ضد ${trapTargetPlayer.name} (اضغط للإلغاء)` : `${cardMeta.title} - مفعّل حالياً (اضغط للإلغاء)`)
+                          : `${cardMeta.title} - اضغط للتفعيل`;
+                        return (
+                          <button
+                            key={cIdx}
+                            type="button"
+                            className={`assist-badge-circle available ${isPending ? 'active-pending' : ''}`}
+                            onClick={() => handleFfaCardClick(cardMeta, player)}
+                            title={tooltip}
+                            aria-label={`${cardMeta.title} - ${player.name}`}
+                          >
+                            <TacticalCardIcon id={cardKey} size={20} />
+                            {isPending && <span className="assist-pulse-dot" aria-hidden="true" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <>
+            {/* Team 1 (Right Corner - Red: فريق قاسيون) */}
+            <div className={`bottom-team-cluster side-right ${session.current_turn === 'Team A' ? 'turn-active' : ''}`}>
+              <div className="team-capsule-box">
+                <div className="team-capsule team-1-capsule">
+                  {session.team_a_name || 'TEAM 1'}
+                </div>
+                <div className="team-score-stepper">
                   <button
-                    key={i}
                     type="button"
-                    className={`assist-badge-circle team-1-border ${card.available ? 'available' : 'used'} ${isPending ? 'active-pending' : ''}`}
-                    onClick={() => handleBoardCardClick(card, 'Team A')}
-                    title={`${card.title} - ${card.timingType === 'before' ? (card.available ? 'تستخدم قبل السؤال (اضغط للتفعيل)' : 'تم استخدامه') : 'تستخدم داخل السؤال بعد رؤيته'}`}
-                    aria-label={`${card.title} - ${session.team_a_name || 'الفريق الأول'} - ${card.available ? 'متاحة' : 'مستخدمة'}`}
+                    className="stepper-circle-btn minus"
+                    onClick={() => adjustScore('Team A', -100)}
+                    title="خصم 100 نقطة"
+                    aria-label={`خصم 100 نقطة من ${session.team_a_name || 'الفريق الأول'}`}
                   >
-                    <TacticalCardIcon id={card.id} size={22} />
-                    {isPending && <span className="assist-pulse-dot" aria-hidden="true" />}
+                    -
                   </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-
-        {/* Team 2 (Left Corner - Amber: فريق بردى) */}
-        <div className={`bottom-team-cluster side-left ${session.current_turn === 'Team B' ? 'turn-active' : ''}`}>
-          <div className="team-assists-box">
-            <span className="assists-header-text">وسائل المساعدة</span>
-            <div className="assists-badges-list">
-              {teamBCardsList.map((card, i) => {
-                const isPending = (session.current_turn === 'Team B' && boardPendingEffects[card.id]) || (session.current_turn === 'Team A' && card.id === 'trap' && boardPendingEffects.trap);
-                return (
+                  <span className="stepper-val team-1-score" dir="ltr">{session.team_a_score ?? 0}</span>
                   <button
-                    key={i}
                     type="button"
-                    className={`assist-badge-circle team-2-border ${card.available ? 'available' : 'used'} ${isPending ? 'active-pending' : ''}`}
-                    onClick={() => handleBoardCardClick(card, 'Team B')}
-                    title={`${card.title} - ${card.timingType === 'before' ? (card.available ? (card.id === 'trap' ? 'نصب فخ للخصم' : 'تستخدم قبل السؤال (اضغط للتفعيل)') : 'تم استخدامه') : 'تستخدم داخل السؤال بعد رؤيته'}`}
-                    aria-label={`${card.title} - ${session.team_b_name || 'الفريق الثاني'} - ${card.available ? 'متاحة' : 'مستخدمة'}`}
+                    className="stepper-circle-btn plus"
+                    onClick={() => adjustScore('Team A', 100)}
+                    title="إضافة 100 نقطة"
+                    aria-label={`إضافة 100 نقطة لـ ${session.team_a_name || 'الفريق الأول'}`}
                   >
-                    <TacticalCardIcon id={card.id} size={22} />
-                    {isPending && <span className="assist-pulse-dot" aria-hidden="true" />}
+                    +
                   </button>
-                );
-              })}
-            </div>
-          </div>
+                </div>
+              </div>
 
-          <div className="team-capsule-box">
-            <div className="team-capsule team-2-capsule">
-              {session.team_b_name || 'TEAM 2'}
+              <div className="team-assists-box">
+                <span className="assists-header-text">وسائل المساعدة</span>
+                <div className="assists-badges-list">
+                  {teamACardsList.map((card, i) => {
+                    const isPending = (session.current_turn === 'Team A' && boardPendingEffects[card.id]) ||
+                                      (session.current_turn === 'Team B' && card.id === 'trap' && boardPendingEffects.trap);
+                    return (
+                      <button
+                        key={i}
+                        type="button"
+                        className={`assist-badge-circle team-1-border ${card.available ? 'available' : 'used'} ${isPending ? 'active-pending' : ''}`}
+                        onClick={() => handleBoardCardClick(card, 'Team A')}
+                        title={`${card.title} - ${card.timingType === 'before' ? (card.available ? 'تستخدم قبل السؤال (اضغط للتفعيل)' : 'تم استخدامه') : 'تستخدم داخل السؤال بعد رؤيته'}`}
+                        aria-label={`${card.title} - ${session.team_a_name || 'الفريق الأول'} - ${card.available ? 'متاحة' : 'مستخدمة'}`}
+                      >
+                        <TacticalCardIcon id={card.id} size={22} />
+                        {isPending && <span className="assist-pulse-dot" aria-hidden="true" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
-            <div className="team-score-stepper">
-              <button
-                type="button"
-                className="stepper-circle-btn minus"
-                onClick={() => adjustScore('Team B', -100)}
-                title="خصم 100 نقطة"
-                aria-label={`خصم 100 نقطة من ${session.team_b_name || 'الفريق الثاني'}`}
-              >
-                -
-              </button>
-              <span className="stepper-val team-2-score" dir="ltr">{session.team_b_score ?? 0}</span>
-              <button
-                type="button"
-                className="stepper-circle-btn plus"
-                onClick={() => adjustScore('Team B', 100)}
-                title="إضافة 100 نقطة"
-                aria-label={`إضافة 100 نقطة لـ ${session.team_b_name || 'الفريق الثاني'}`}
-              >
-                +
-              </button>
+
+            {/* Team 2 (Left Corner - Amber: فريق بردى) */}
+            <div className={`bottom-team-cluster side-left ${session.current_turn === 'Team B' ? 'turn-active' : ''}`}>
+              <div className="team-assists-box">
+                <span className="assists-header-text">وسائل المساعدة</span>
+                <div className="assists-badges-list">
+                  {teamBCardsList.map((card, i) => {
+                    const isPending = (session.current_turn === 'Team B' && boardPendingEffects[card.id]) || (session.current_turn === 'Team A' && card.id === 'trap' && boardPendingEffects.trap);
+                    return (
+                      <button
+                        key={i}
+                        type="button"
+                        className={`assist-badge-circle team-2-border ${card.available ? 'available' : 'used'} ${isPending ? 'active-pending' : ''}`}
+                        onClick={() => handleBoardCardClick(card, 'Team B')}
+                        title={`${card.title} - ${card.timingType === 'before' ? (card.available ? (card.id === 'trap' ? 'نصب فخ للخصم' : 'تستخدم قبل السؤال (اضغط للتفعيل)') : 'تم استخدامه') : 'تستخدم داخل السؤال بعد رؤيته'}`}
+                        aria-label={`${card.title} - ${session.team_b_name || 'الفريق الثاني'} - ${card.available ? 'متاحة' : 'مستخدمة'}`}
+                      >
+                        <TacticalCardIcon id={card.id} size={22} />
+                        {isPending && <span className="assist-pulse-dot" aria-hidden="true" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="team-capsule-box">
+                <div className="team-capsule team-2-capsule">
+                  {session.team_b_name || 'TEAM 2'}
+                </div>
+                <div className="team-score-stepper">
+                  <button
+                    type="button"
+                    className="stepper-circle-btn minus"
+                    onClick={() => adjustScore('Team B', -100)}
+                    title="خصم 100 نقطة"
+                    aria-label={`خصم 100 نقطة من ${session.team_b_name || 'الفريق الثاني'}`}
+                  >
+                    -
+                  </button>
+                  <span className="stepper-val team-2-score" dir="ltr">{session.team_b_score ?? 0}</span>
+                  <button
+                    type="button"
+                    className="stepper-circle-btn plus"
+                    onClick={() => adjustScore('Team B', 100)}
+                    title="إضافة 100 نقطة"
+                    aria-label={`إضافة 100 نقطة لـ ${session.team_b_name || 'الفريق الثاني'}`}
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
+          </>
+        )}
       </footer>
 
       {/* Floating Active Effect Banner on GameBoard (when pre-question cards are active) */}
@@ -879,13 +1176,38 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
       )}
 
       {/* Active Question Screen */}
-      {activeQuestion && (
-        <QuestionModal
-          question={activeQuestion}
-          session={session}
-          teamACardsList={teamACardsList}
-          teamBCardsList={teamBCardsList}
-          onClose={() => setActiveQuestion(null)}
+      {(() => {
+        const currentActiveQuestion = isFfa ? (session?.active_question || activeQuestion) : activeQuestion;
+        if (!currentActiveQuestion) return null;
+
+        return (
+          <QuestionModal
+            question={currentActiveQuestion}
+            session={session}
+            setSession={setSession}
+            teamACardsList={teamACardsList}
+            teamBCardsList={teamBCardsList}
+            onClose={(closeReason) => {
+              const isCommitted = Boolean(
+                closeReason &&
+                typeof closeReason === 'object' &&
+                closeReason.committed === true &&
+                !('nativeEvent' in closeReason)
+              );
+              const wasRevealedAndBurned = Boolean(
+                !isCommitted &&
+                isFfa &&
+                (currentActiveQuestion?.show_answer || session?.active_question?.show_answer) &&
+                !(currentActiveQuestion?.resolved || session?.active_question?.resolved)
+              );
+              setActiveQuestion(null);
+              if (isFfa && !isCommitted) {
+                setSession(prev => cancelFfaActiveQuestion(prev));
+                if (wasRevealedAndBurned) {
+                  setBoardToast('⚠️ تم حرق السؤال بعد كشف إجابته دون احتساب أي نقاط، وانتقل الدور للاعب التالي.');
+                }
+              }
+            }}
           onAnswer={handleAnswerResult}
           onUseCard={handleUseCard}
           onSwapQuestion={handleSwapQuestion}
@@ -894,7 +1216,8 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
           onExitToHome={handleRequestExit}
           switchTurn={switchTurn}
         />
-      )}
+      );
+    })()}
 
       {/* Victory Celebration Modal */}
       {showVictory && (
@@ -916,25 +1239,73 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
                 : (victoryReason === 'all_done' ? 'اكتملت جميع أسئلة اللوحة وتحديات الفئات' : '')}
             </p>
 
-            <div style={{
-              display: 'flex',
-              justifyContent: 'space-around',
-              background: '#f8fafc',
-              padding: '24px',
-              borderRadius: 'var(--radius-lg)',
-              marginBottom: '28px',
-              border: '1px solid var(--border-color)'
-            }}>
-              <div>
-                <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#dc2626' }}>{session.team_a_name}</div>
-                <div style={{ fontSize: '3rem', fontWeight: 900, color: '#dc2626', direction: 'ltr', unicodeBidi: 'isolate' }}>{session.team_a_score ?? 0}</div>
+            {isFfa ? (
+              <div style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '10px',
+                background: '#f8fafc',
+                padding: '18px',
+                borderRadius: 'var(--radius-lg)',
+                marginBottom: '28px',
+                border: '1px solid var(--border-color)'
+              }}>
+                {sortedFfaPlayers.map((p, idx) => (
+                  <div key={p.id} style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '10px 16px',
+                    borderRadius: '12px',
+                    background: idx === 0 ? 'linear-gradient(90deg, #fef3c7, #fff)' : '#fff',
+                    border: idx === 0 ? '1.5px solid #f59e0b' : '1px solid #e2e8f0'
+                  }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <span style={{
+                        width: '28px',
+                        height: '28px',
+                        borderRadius: '50%',
+                        background: idx === 0 ? '#f59e0b' : '#64748b',
+                        color: '#fff',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontWeight: 800,
+                        fontSize: '0.85rem'
+                      }}>
+                        {idx === 0 ? '🏆' : idx + 1}
+                      </span>
+                      <span style={{ fontWeight: 800, fontSize: '1.05rem', color: p.color || 'var(--text-primary)' }}>
+                        {p.name}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: '1.5rem', fontWeight: 900, direction: 'ltr', unicodeBidi: 'isolate', color: idx === 0 ? '#b45309' : 'var(--text-primary)' }}>
+                      {p.score ?? 0}
+                    </div>
+                  </div>
+                ))}
               </div>
-              <div style={{ borderLeft: '2px solid var(--border-color)' }} />
-              <div>
-                <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#d97706' }}>{session.team_b_name}</div>
-                <div style={{ fontSize: '3rem', fontWeight: 900, color: '#d97706', direction: 'ltr', unicodeBidi: 'isolate' }}>{session.team_b_score ?? 0}</div>
+            ) : (
+              <div style={{
+                display: 'flex',
+                justifyContent: 'space-around',
+                background: '#f8fafc',
+                padding: '24px',
+                borderRadius: 'var(--radius-lg)',
+                marginBottom: '28px',
+                border: '1px solid var(--border-color)'
+              }}>
+                <div>
+                  <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#dc2626' }}>{session.team_a_name}</div>
+                  <div style={{ fontSize: '3rem', fontWeight: 900, color: '#dc2626', direction: 'ltr', unicodeBidi: 'isolate' }}>{session.team_a_score ?? 0}</div>
+                </div>
+                <div style={{ borderLeft: '2px solid var(--border-color)' }} />
+                <div>
+                  <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#d97706' }}>{session.team_b_name}</div>
+                  <div style={{ fontSize: '3rem', fontWeight: 900, color: '#d97706', direction: 'ltr', unicodeBidi: 'isolate' }}>{session.team_b_score ?? 0}</div>
+                </div>
               </div>
-            </div>
+            )}
 
             <div style={{ display: 'flex', gap: '12px', justifyContent: 'center' }}>
               <button
@@ -984,6 +1355,139 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
         onConfirm={confirmModalState.onConfirm}
         onCancel={() => setConfirmModalState(prev => ({ ...prev, isOpen: false }))}
       />
+
+      {/* FFA Trap Target Selection Modal */}
+      {trapTargetModal && (
+        <div
+          className="confirm-dialog-overlay"
+          style={{ zIndex: 99999 }}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="trap-target-modal-title"
+          onClick={handleCancelTrapTarget}
+        >
+          <div
+            className="confirm-dialog-card"
+            style={{ maxWidth: '440px', padding: '28px 24px' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              className="confirm-dialog-close"
+              onClick={handleCancelTrapTarget}
+              aria-label="إغلاق النافذة"
+            >
+              <X size={18} />
+            </button>
+
+            <div className="confirm-dialog-icon-wrapper" style={{ backgroundColor: 'rgba(239, 68, 68, 0.12)' }}>
+              <Bomb size={36} style={{ color: '#ef4444' }} />
+            </div>
+
+            <h3 id="trap-target-modal-title" className="confirm-dialog-title" style={{ fontSize: '1.35rem', marginBottom: '4px' }}>
+              نصب فخ تكتيكي 💣
+            </h3>
+
+            <p className="confirm-dialog-message" style={{ marginBottom: '16px', fontSize: '0.92rem' }}>
+              الناصب للفخ: <strong>{trapTargetModal.placer?.name}</strong>. اختر اللاعب المراد الإيقاع به وتفخيخه لهذا السؤال:
+            </p>
+
+            {/* Grid of eligible players */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '8px', marginBottom: '20px' }}>
+              {(session.players || [])
+                .filter(p => p.id !== trapTargetModal.placer?.id)
+                .map((p) => {
+                  const isSelected = selectedTrapTargetId === p.id;
+                  const isTurn = p.id === session.current_turn;
+                  const color = p.color || '#ef4444';
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '12px 16px',
+                        borderRadius: '12px',
+                        border: isSelected ? `2px solid ${color}` : '1.5px solid #cbd5e1',
+                        backgroundColor: isSelected ? `${color}18` : '#ffffff',
+                        boxShadow: isSelected ? `0 0 0 2px ${color}40, 0 2px 8px ${color}25` : 'none',
+                        cursor: 'pointer',
+                        transition: 'all 0.15s ease',
+                        textAlign: 'right'
+                      }}
+                      onClick={() => setSelectedTrapTargetId(p.id)}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <div
+                          style={{
+                            width: '32px',
+                            height: '32px',
+                            borderRadius: '50%',
+                            backgroundColor: color,
+                            color: '#fff',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontWeight: 800,
+                            fontSize: '0.9rem'
+                          }}
+                        >
+                          {p.name.charAt(0)}
+                        </div>
+                        <div>
+                          <strong style={{ display: 'block', fontSize: '1rem', color: 'var(--text-primary)' }}>
+                            {p.name} {isTurn ? '👑' : ''}
+                          </strong>
+                          <span style={{ fontSize: '0.78rem', color: isTurn ? '#d97706' : '#64748b' }}>
+                            {isTurn ? 'صاحب الدور الحالي' : 'لاعب منافس'}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        {isSelected ? (
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#dc2626', fontWeight: 800, fontSize: '0.85rem' }}>
+                            <CheckCircle2 size={18} />
+                            <span>محدد</span>
+                          </span>
+                        ) : (
+                          <span style={{ fontSize: '0.82rem', color: '#94a3b8' }}>انقر للاختيار</span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+            </div>
+
+            {/* Modal Actions */}
+            <div className="confirm-dialog-actions">
+              <button
+                type="button"
+                className="confirm-btn-primary danger"
+                disabled={!selectedTrapTargetId}
+                style={{
+                  opacity: selectedTrapTargetId ? 1 : 0.45,
+                  cursor: selectedTrapTargetId ? 'pointer' : 'not-allowed'
+                }}
+                onClick={handleConfirmTrapTarget}
+              >
+                <Bomb size={16} />
+                <span>تأكيد نصب الفخ</span>
+              </button>
+
+              <button
+                type="button"
+                className="confirm-btn-secondary"
+                onClick={handleCancelTrapTarget}
+              >
+                إلغاء
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
