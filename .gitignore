@@ -35,3 +35,9 @@ pnpm-debug.log*
 
 # Local Antigravity tooling
 .antigravity-flow/
+
+# Supabase CLI temp files
+supabase/.temp/
+
+# Vercel
+.vercel/

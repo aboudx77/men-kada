@@ -314,3 +314,77 @@ export function calculateFfaScoreResult({
     };
   });
 }
+
+/**
+ * Validates Two-Team match setup parameters.
+ * Enforces non-empty, non-whitespace, and unique team names, as well as category and card requirements.
+ *
+ * @param {Object} params
+ * @param {string} params.teamA
+ * @param {string} params.teamB
+ * @param {string[]} params.cardsA
+ * @param {string[]} params.cardsB
+ * @param {string[]} params.selectedCategories
+ * @returns {{ valid: boolean, error?: string, cleanTeamA?: string, cleanTeamB?: string, emptySide?: string }}
+ */
+export function validateTeamSetup({ teamA, teamB, cardsA, cardsB, selectedCategories }) {
+  const cleanTeamA = (typeof teamA === 'string' && teamA.trim()) ? teamA.trim() : '';
+  const cleanTeamB = (typeof teamB === 'string' && teamB.trim()) ? teamB.trim() : '';
+
+  if (!selectedCategories || selectedCategories.length === 0) {
+    return { valid: false, error: 'يرجى اختيار فئة واحدة على الأقل قبل بدء المباراة' };
+  }
+  if (!cleanTeamA || !cleanTeamB) {
+    return { valid: false, error: 'يرجى إدخال اسم صحيح لكل فريق!' };
+  }
+  if (cleanTeamA === cleanTeamB) {
+    return { valid: false, error: 'يرجى اختيار اسم مختلف لكل فريق (لا يمكن تكرار نفس الاسم للفريقين)!' };
+  }
+  if (!cardsA || cardsA.length === 0 || !cardsB || cardsB.length === 0) {
+    const emptySide = (!cardsA || cardsA.length === 0) && (!cardsB || cardsB.length === 0) ? 'both' : (!cardsA || cardsA.length === 0 ? 'A' : 'B');
+    return { valid: false, error: 'يرجى اختيار كارت واحد على الأقل لكل فريق', emptySide };
+  }
+  return { valid: true, cleanTeamA, cleanTeamB };
+}
+
+/**
+ * Validates Free-For-All (FFA) match setup parameters.
+ * Enforces unique player names, non-empty names, card selections, and starter player resolution.
+ *
+ * @param {Object} params
+ * @param {Array<Object>} params.players
+ * @param {number} params.playerCount
+ * @param {string|null} params.firstPlayerSelectionMethod
+ * @param {string|null} params.starterPlayerId
+ * @param {string[]} params.selectedCategories
+ * @returns {{ valid: boolean, error?: string, activePlayers?: Array<Object>, invalidPlayerIndices?: number[], cardError?: Object, missingStarter?: boolean }}
+ */
+export function validateFfaSetup({ players, playerCount, firstPlayerSelectionMethod, starterPlayerId, selectedCategories }) {
+  if (!selectedCategories || selectedCategories.length === 0) {
+    return { valid: false, error: 'يرجى اختيار فئة واحدة على الأقل قبل بدء المباراة' };
+  }
+  const activePlayers = (players || []).slice(0, playerCount);
+  const emptyIndices = [];
+  activePlayers.forEach((p, idx) => {
+    if (!p.name || !p.name.trim()) emptyIndices.push(idx);
+  });
+  if (emptyIndices.length > 0) {
+    return { valid: false, error: 'يرجى إدخال اسم لكل لاعب!', invalidPlayerIndices: emptyIndices };
+  }
+  const playerNames = activePlayers.map(p => p.name.trim());
+  const uniqueNames = new Set(playerNames);
+  if (uniqueNames.size !== playerNames.length) {
+    return { valid: false, error: 'يرجى اختيار اسم مختلف لكل لاعب (لا يمكن تكرار نفس الاسم للاعبين)!' };
+  }
+  for (let idx = 0; idx < activePlayers.length; idx++) {
+    const p = activePlayers[idx];
+    if (!p.cards || p.cards.length === 0) {
+      return { valid: false, error: `يرجى اختيار كارت واحد على الأقل لـ ${p.name}`, cardError: { playerIndex: idx, message: `يرجى اختيار كارت واحد على الأقل لـ ${p.name}` } };
+    }
+  }
+  if (!firstPlayerSelectionMethod || !starterPlayerId) {
+    return { valid: false, error: 'يرجى تحديد طريقة اختيار اللاعب الأول (القرعة العشوائية أو حسب الترتيب) قبل بدء اللعبة!', missingStarter: true };
+  }
+  return { valid: true, activePlayers };
+}
+

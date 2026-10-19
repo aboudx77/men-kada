@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import LandingPage from './components/LandingPage';
 import SetupPage from './components/SetupPage';
 import GameBoard from './components/GameBoard';
@@ -9,16 +9,48 @@ import RequireAuthModal from './components/RequireAuthModal';
 import { useUser, useClerk } from '@clerk/clerk-react';
 import {
   createGameSession,
+  joinGameSession,
   subscribeToSession,
   saveSessionToStorage,
   getStoredSession,
   clearStoredSession
 } from './services/sessionService';
 import { createLocalFfaSession } from './features/game/logic/ffaSessionModel';
+const AdminQuestionsPage = lazy(() => import('./features/admin/AdminQuestionsPage'));
+import {
+  resolveInitialView,
+  computeHashViewTransition,
+  getStoredPreviousAdminView,
+  setStoredPreviousAdminView,
+  clearStoredPreviousAdminView
+} from './features/admin/adminRouting';
 
 function AppContent({ hasClerk, isSignedIn, user, openSignIn: _openSignIn, onLocalLogin }) {
-  const [currentView, setCurrentView] = useState(() => getStoredSession().view);
+  const [currentView, setCurrentView] = useState(() => {
+    const initialHash = (typeof window !== 'undefined') ? window.location.hash : '';
+    return resolveInitialView(initialHash, getStoredSession().view);
+  });
   const [session, setSession] = useState(() => getStoredSession().session);
+  const [previousViewBeforeAdmin, setPreviousViewBeforeAdmin] = useState(() => {
+    return getStoredPreviousAdminView();
+  });
+
+  // Keep synchronous refs to avoid stale closures in event listeners
+  const currentViewRef = useRef(currentView);
+  const sessionRef = useRef(session);
+  const previousViewBeforeAdminRef = useRef(previousViewBeforeAdmin);
+
+  useEffect(() => {
+    currentViewRef.current = currentView;
+  }, [currentView]);
+
+  useEffect(() => {
+    sessionRef.current = session;
+  }, [session]);
+
+  useEffect(() => {
+    previousViewBeforeAdminRef.current = previousViewBeforeAdmin;
+  }, [previousViewBeforeAdmin]);
 
   const [modalState, setModalState] = useState({ isOpen: false, tab: 'rules' });
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -34,6 +66,30 @@ function AppContent({ hasClerk, isSignedIn, user, openSignIn: _openSignIn, onLoc
     if (!session?.id) return;
     return subscribeToSession(session.id, setSession);
   }, [session?.id]);
+
+  // Connect to shared multiplayer session if session ID is provided in URL (?session=UUID)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const searchParams = new URLSearchParams(window.location.search);
+      const urlSessionId = searchParams.get('session');
+      const urlInviteToken = searchParams.get('invite');
+      if (urlSessionId && (!sessionRef.current || sessionRef.current.id !== urlSessionId)) {
+        joinGameSession(urlSessionId, urlInviteToken).then((joined) => {
+          if (joined) {
+            setSession(joined);
+            setCurrentView('game');
+            if (urlInviteToken && typeof window !== 'undefined' && window.history?.replaceState) {
+              const cleanUrl = `${window.location.pathname}?session=${encodeURIComponent(urlSessionId)}`;
+              window.history.replaceState({}, document.title, cleanUrl);
+            }
+          }
+        });
+      }
+    } catch {
+      // URL parsing failed or unavailable
+    }
+  }, []);
 
   const [pendingGameConfig, setPendingGameConfig] = useState(null);
 
@@ -78,6 +134,47 @@ function AppContent({ hasClerk, isSignedIn, user, openSignIn: _openSignIn, onLoc
     return () => clearTimeout(t);
   }, [isSignedIn, pendingGameConfig, executeStartGame, executeStartFfaGame]);
 
+  // Handle hash route changes (e.g. #/admin or #/admin/questions)
+  const handleHashChange = useCallback(() => {
+    const hash = (typeof window !== 'undefined') ? window.location.hash : '';
+    const activeCurrentView = currentViewRef.current;
+    const storedPrev = getStoredPreviousAdminView();
+    const activePrevView = storedPrev || previousViewBeforeAdminRef.current;
+    const activeSession = sessionRef.current;
+
+    const transition = computeHashViewTransition({
+      hash,
+      currentView: activeCurrentView,
+      previousView: activePrevView,
+      fallbackView: activeSession ? 'game' : 'landing'
+    });
+
+    // If neither view nor previous view changes, return early
+    if (transition.nextView === activeCurrentView && transition.nextPreviousView === activePrevView) {
+      return;
+    }
+
+    // 1. Update previousView state and storage OUTSIDE the updater if it changed
+    if (transition.nextPreviousView !== activePrevView) {
+      previousViewBeforeAdminRef.current = transition.nextPreviousView;
+      setPreviousViewBeforeAdmin(transition.nextPreviousView);
+      setStoredPreviousAdminView(transition.nextPreviousView);
+    }
+
+    // 2. Update currentView state if it changed (pure value update)
+    if (transition.nextView !== activeCurrentView) {
+      currentViewRef.current = transition.nextView;
+      setCurrentView(transition.nextView);
+    }
+  }, []);
+
+  // Register hashchange listener once on mount and unregister on unmount
+  useEffect(() => {
+    handleHashChange();
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, [handleHashChange]);
+
   const openRules = () => setModalState({ isOpen: true, tab: 'rules' });
   const openCards = () => setModalState({ isOpen: true, tab: 'cards' });
   const closeModal = () => setModalState({ isOpen: false, tab: 'rules' });
@@ -87,11 +184,35 @@ function AppContent({ hasClerk, isSignedIn, user, openSignIn: _openSignIn, onLoc
     setCurrentView('setup');
   };
 
-  const goHome = () => {
+  const handleAdminBack = useCallback(() => {
+    if (typeof window !== 'undefined' && window.location.hash.startsWith('#/admin')) {
+      window.location.hash = '';
+      return;
+    }
+    // Fallback if hash is already empty
+    const prev = previousViewBeforeAdminRef.current || getStoredPreviousAdminView();
+    const fallback = sessionRef.current ? 'game' : 'landing';
+    const target = (prev && prev !== 'admin') ? prev : fallback;
+    clearStoredPreviousAdminView();
+    previousViewBeforeAdminRef.current = null;
+    setPreviousViewBeforeAdmin(null);
+    currentViewRef.current = target;
+    setCurrentView(target);
+  }, []);
+
+  const goHome = useCallback(() => {
+    if (typeof window !== 'undefined' && window.location.hash.startsWith('#/admin')) {
+      window.location.hash = '';
+    }
+    clearStoredPreviousAdminView();
+    previousViewBeforeAdminRef.current = null;
+    setPreviousViewBeforeAdmin(null);
     clearStoredSession();
+    sessionRef.current = null;
     setSession(null);
+    currentViewRef.current = 'landing';
     setCurrentView('landing');
-  };
+  }, []);
 
   const startGame = async (configOrTeamA, teamB, cardsA, cardsB, selectedCategories, gameName) => {
     if (typeof configOrTeamA === 'object' && configOrTeamA !== null && configOrTeamA.gameMode === 'ffa') {
@@ -133,8 +254,8 @@ function AppContent({ hasClerk, isSignedIn, user, openSignIn: _openSignIn, onLoc
 
   return (
     <div>
-      {/* Top Navbar: Hidden during active gameplay */}
-      {currentView !== 'game' && (
+      {/* Top Navbar: Hidden during active gameplay and admin page */}
+      {currentView !== 'game' && currentView !== 'admin' && (
         <Navbar
           currentView={currentView}
           onGoHome={goHome}
@@ -148,18 +269,34 @@ function AppContent({ hasClerk, isSignedIn, user, openSignIn: _openSignIn, onLoc
         />
       )}
 
-      {/* Mobile Navigation Drawer */}
-      <MobileDrawer
-        isOpen={mobileMenuOpen}
-        onClose={() => setMobileMenuOpen(false)}
-        currentView={currentView}
-        onGoHome={goHome}
-        onStartSetup={startSetup}
-        onNavigateSection={handleNavigateSection}
-        hasClerk={hasClerk}
-        user={user}
-        onOpenAuthModal={() => setAuthModalOpen(true)}
-      />
+      {/* Mobile Navigation Drawer: Hidden in admin mode */}
+      {currentView !== 'admin' && (
+        <MobileDrawer
+          isOpen={mobileMenuOpen}
+          onClose={() => setMobileMenuOpen(false)}
+          currentView={currentView}
+          onGoHome={goHome}
+          onStartSetup={startSetup}
+          onNavigateSection={handleNavigateSection}
+          hasClerk={hasClerk}
+          user={user}
+          onOpenAuthModal={() => setAuthModalOpen(true)}
+        />
+      )}
+
+      {/* Standalone Admin Questions Management View */}
+      {currentView === 'admin' && (
+        <Suspense fallback={
+          <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-page)', direction: 'rtl', color: 'var(--syrian-green)', fontSize: '1.2rem', fontWeight: 700 }}>
+            جاري تحميل لوحة المشرف...
+          </div>
+        }>
+          <AdminQuestionsPage
+            onBack={handleAdminBack}
+            hasClerk={hasClerk}
+          />
+        </Suspense>
+      )}
 
       {/* Dynamic Views */}
       {currentView === 'landing' && (

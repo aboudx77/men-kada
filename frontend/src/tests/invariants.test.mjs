@@ -6,7 +6,9 @@ import {
   calculateScoreResult,
   checkVictoryCondition,
   isTileDone,
-  getNextTurn
+  getNextTurn,
+  validateTeamSetup,
+  validateFfaSetup
 } from '../features/game/logic/gameRules.js';
 import {
   validateBoardCardActivation
@@ -322,3 +324,86 @@ test('Invariant 16: Local session fallback integrity', () => {
   assert.equal(session.current_turn, 'Team A');
   assert.equal(session.status, 'active');
 });
+
+test('Invariant 17: Team setup rejects empty names, whitespace, and identical duplicate names', () => {
+  // Missing / empty category
+  const noCat = validateTeamSetup({ teamA: 'أ', teamB: 'ب', cardsA: ['double'], cardsB: ['double'], selectedCategories: [] });
+  assert.equal(noCat.valid, false);
+  assert.match(noCat.error, /فئة واحدة على الأقل/);
+
+  // Whitespace-only team names
+  const emptyA = validateTeamSetup({ teamA: '   ', teamB: 'بردى', cardsA: ['double'], cardsB: ['double'], selectedCategories: ['c1'] });
+  assert.equal(emptyA.valid, false);
+  assert.match(emptyA.error, /اسم صحيح/);
+
+  const emptyB = validateTeamSetup({ teamA: 'قاسيون', teamB: '\t  ', cardsA: ['double'], cardsB: ['double'], selectedCategories: ['c1'] });
+  assert.equal(emptyB.valid, false);
+  assert.match(emptyB.error, /اسم صحيح/);
+
+  // Duplicate team names
+  const dup = validateTeamSetup({ teamA: 'فريق قاسيون', teamB: ' فريق قاسيون ', cardsA: ['double'], cardsB: ['double'], selectedCategories: ['c1'] });
+  assert.equal(dup.valid, false);
+  assert.match(dup.error, /لا يمكن تكرار نفس الاسم/);
+
+  // Empty cards
+  const noCards = validateTeamSetup({ teamA: 'قاسيون', teamB: 'بردى', cardsA: [], cardsB: ['double'], selectedCategories: ['c1'] });
+  assert.equal(noCards.valid, false);
+  assert.equal(noCards.emptySide, 'A');
+
+  // Valid setup trims names
+  const valid = validateTeamSetup({ teamA: '  قاسيون  ', teamB: ' بردى ', cardsA: ['double'], cardsB: ['shield'], selectedCategories: ['c1'] });
+  assert.equal(valid.valid, true);
+  assert.equal(valid.cleanTeamA, 'قاسيون');
+  assert.equal(valid.cleanTeamB, 'بردى');
+});
+
+test('Invariant 18: FFA setup enforces unique player names, non-empty cards, and starter selection', () => {
+  const p1 = { id: 'p1', name: 'سامر', cards: ['double'] };
+  const p2 = { id: 'p2', name: ' سامر ', cards: ['double'] };
+  const p3 = { id: 'p3', name: 'ماهر', cards: ['shield'] };
+
+  // Duplicate player names in FFA
+  const dup = validateFfaSetup({
+    players: [p1, p2, p3],
+    playerCount: 3,
+    firstPlayerSelectionMethod: 'order',
+    starterPlayerId: 'p1',
+    selectedCategories: ['c1']
+  });
+  assert.equal(dup.valid, false);
+  assert.match(dup.error, /لا يمكن تكرار نفس الاسم/);
+
+  // Missing cards for a player
+  const noCards = validateFfaSetup({
+    players: [{ id: 'p1', name: 'سامر', cards: [] }, { id: 'p2', name: 'عمر', cards: ['double'] }, { id: 'p3', name: 'ماهر', cards: ['shield'] }],
+    playerCount: 3,
+    firstPlayerSelectionMethod: 'order',
+    starterPlayerId: 'p1',
+    selectedCategories: ['c1']
+  });
+  assert.equal(noCards.valid, false);
+  assert.match(noCards.error, /يرجى اختيار كارت واحد على الأقل/);
+
+  // Missing starter player selection
+  const noStarter = validateFfaSetup({
+    players: [{ id: 'p1', name: 'سامر', cards: ['double'] }, { id: 'p2', name: 'عمر', cards: ['double'] }, { id: 'p3', name: 'ماهر', cards: ['shield'] }],
+    playerCount: 3,
+    firstPlayerSelectionMethod: null,
+    starterPlayerId: null,
+    selectedCategories: ['c1']
+  });
+  assert.equal(noStarter.valid, false);
+  assert.equal(noStarter.missingStarter, true);
+
+  // Valid FFA setup
+  const valid = validateFfaSetup({
+    players: [{ id: 'p1', name: ' سامر ', cards: ['double'] }, { id: 'p2', name: ' عمر ', cards: ['double'] }, { id: 'p3', name: ' ماهر ', cards: ['shield'] }],
+    playerCount: 3,
+    firstPlayerSelectionMethod: 'random',
+    starterPlayerId: 'p2',
+    selectedCategories: ['c1']
+  });
+  assert.equal(valid.valid, true);
+  assert.equal(valid.activePlayers.length, 3);
+});
+

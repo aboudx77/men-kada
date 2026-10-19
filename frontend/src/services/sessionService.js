@@ -42,10 +42,12 @@ export function createLocalSession({
   selectedCategories = [],
   roundId = 1
 } = {}) {
+  const cleanTeamA = (typeof teamA === 'string' && teamA.trim()) ? teamA.trim() : 'فريق قاسيون';
+  const cleanTeamB = (typeof teamB === 'string' && teamB.trim()) ? teamB.trim() : 'فريق بردى';
   return {
     id: 'local-' + Date.now(),
-    team_a_name: teamA || 'فريق قاسيون',
-    team_b_name: teamB || 'فريق بردى',
+    team_a_name: cleanTeamA,
+    team_b_name: cleanTeamB,
     team_a_cards: cardsA,
     team_b_cards: cardsB,
     current_turn: 'Team A',
@@ -59,9 +61,59 @@ export function createLocalSession({
   };
 }
 
+export const SESSION_SECRET_PREFIX = 'men_kada_secret_';
+
 /**
- * Creates a game session, attempting Supabase remote insertion first,
- * and seamlessly falling back to a local session on failure or offline status.
+ * Saves the session authorization token into browser sessionStorage.
+ * 
+ * @param {string|number} sessionId 
+ * @param {string} secret 
+ */
+export function saveSessionSecret(sessionId, secret) {
+  try {
+    if (typeof sessionStorage !== 'undefined' && sessionId && secret) {
+      sessionStorage.setItem(`${SESSION_SECRET_PREFIX}${sessionId}`, String(secret));
+    }
+  } catch (e) {
+    console.warn('sessionStorage secret save warning:', e);
+  }
+}
+
+/**
+ * Retrieves the session authorization token from sessionStorage.
+ * 
+ * @param {string|number} sessionId 
+ * @returns {string|null}
+ */
+export function getSessionSecret(sessionId) {
+  try {
+    if (typeof sessionStorage !== 'undefined' && sessionId) {
+      return sessionStorage.getItem(`${SESSION_SECRET_PREFIX}${sessionId}`) || null;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Clears the session authorization token from sessionStorage.
+ * 
+ * @param {string|number} sessionId 
+ */
+export function clearSessionSecret(sessionId) {
+  try {
+    if (typeof sessionStorage !== 'undefined' && sessionId) {
+      sessionStorage.removeItem(`${SESSION_SECRET_PREFIX}${sessionId}`);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Creates a game session, attempting Supabase secure backend RPC first,
+ * falling back to direct insertion or local session on failure or offline status.
  * 
  * @param {Object} params
  * @param {string} [params.teamA]
@@ -80,15 +132,42 @@ export async function createGameSession({
   selectedCategories = [],
   _gameName
 }) {
-  const fallback = createLocalSession({ teamA, teamB, cardsA, cardsB, selectedCategories });
+  const cleanTeamA = (typeof teamA === 'string' && teamA.trim()) ? teamA.trim() : 'فريق قاسيون';
+  const cleanTeamB = (typeof teamB === 'string' && teamB.trim()) ? teamB.trim() : 'فريق بردى';
+  const fallback = createLocalSession({ teamA: cleanTeamA, teamB: cleanTeamB, cardsA, cardsB, selectedCategories });
 
   try {
+    // Attempt secure backend RPC to atomically generate session and host secret
+    if (typeof supabase?.rpc === 'function') {
+      const { data: rpcData, error: rpcError } = await supabase.rpc('create_secure_game_session', {
+        p_team_a_name: cleanTeamA,
+        p_team_b_name: cleanTeamB,
+        p_team_a_cards: cardsA,
+        p_team_b_cards: cardsB,
+        p_selected_categories: selectedCategories
+      });
+
+      if (!rpcError && rpcData?.session?.id) {
+        if (rpcData.host_secret) {
+          saveSessionSecret(rpcData.session.id, rpcData.host_secret);
+        }
+        return {
+          ...rpcData.session,
+          _hostSecret: rpcData.host_secret,
+          _teamAToken: rpcData.team_a_token,
+          _teamBInviteToken: rpcData.team_b_invite_token,
+          selected_categories: selectedCategories
+        };
+      }
+    }
+
+    // Direct insert fallback (with initial scores forced to 0 for RLS compliance)
     const { data, error } = await supabase
       .from('game_sessions')
       .insert([
         {
-          team_a_name: teamA || 'فريق قاسيون',
-          team_b_name: teamB || 'فريق بردى',
+          team_a_name: cleanTeamA,
+          team_b_name: cleanTeamB,
           team_a_cards: cardsA,
           team_b_cards: cardsB,
           current_turn: 'Team A',
@@ -115,15 +194,109 @@ export async function createGameSession({
 }
 
 /**
+ * Joins an existing game session from another device or window,
+ * claiming a participant team token if a valid invite token is provided.
+ * 
+ * @param {string|number} sessionId 
+ * @param {string|null} [inviteToken=null]
+ * @param {Object} [customClient=null]
+ * @returns {Promise<Object|null>}
+ */
+export async function joinGameSession(sessionId, inviteToken = null, customClient = null) {
+  if (isLocalSession(sessionId)) return null;
+
+  const client = customClient || supabase;
+  const existingSecret = getSessionSecret(sessionId);
+
+  try {
+    if (typeof client?.rpc === 'function') {
+      const { data, error } = await client.rpc('join_secure_game_session', {
+        p_session_id: sessionId,
+        p_invite_token: inviteToken,
+        p_player_token: existingSecret || null
+      });
+
+      if (!error && data?.session) {
+        if (data.player_token) {
+          saveSessionSecret(sessionId, data.player_token);
+        }
+        return {
+          ...data.session,
+          _playerToken: data.player_token,
+          _role: data.role
+        };
+      }
+    }
+
+    // Direct read fallback
+    const { data: directData, error: directError } = await client
+      .from('game_sessions')
+      .select()
+      .eq('id', sessionId)
+      .single();
+
+    if (!directError && directData) {
+      return directData;
+    }
+    return null;
+  } catch (err) {
+    console.warn('Failed to join game session:', err);
+    return null;
+  }
+}
+
+/**
+ * Submits an authorized game action to the trusted PostgreSQL backend RPC.
+ * Validates session token, bounds checks, turn sequence, and score integrity.
+ * 
+ * @param {string|number} sessionId 
+ * @param {string} action 'ANSWER_QUESTION' | 'USE_CARD' | 'SWAP_QUESTION' | 'SWITCH_TURN' | 'ADJUST_SCORE' | 'FINISH_GAME' | 'SYNC_STATE'
+ * @param {Object} payload 
+ * @param {Object} [customClient=null] 
+ * @returns {Promise<{ success: boolean, session?: Object, error?: any }>}
+ */
+export async function submitSecureAction(sessionId, action, payload = {}, customClient = null) {
+  if (isLocalSession(sessionId)) return { success: true };
+
+  const client = customClient || supabase;
+  const token = payload.token || getSessionSecret(sessionId) || '';
+
+  try {
+    if (typeof client?.rpc === 'function') {
+      const { data, error } = await client.rpc('submit_game_action', {
+        p_session_id: sessionId,
+        p_token: token,
+        p_action: action,
+        p_payload: payload
+      });
+
+      if (error) {
+        console.warn(`Secure game action ${action} failed:`, error);
+        return { success: false, error };
+      }
+      return { success: true, session: data };
+    }
+    return { success: false, error: new Error('RPC client unavailable') };
+  } catch (err) {
+    console.warn('Network error during secure action submission:', err);
+    return { success: false, error: err };
+  }
+}
+
+/**
  * Updates an active session in Supabase if it's a remote session.
  * Automatically sanitizes used_questions to numeric array for database integrity.
+ * Routes to secure RPC backend when available, maintaining compatibility.
  * 
  * @param {string|number} sessionId
  * @param {Object} updates
+ * @param {Object} [customClient] Optional client override for testing or custom scope
  * @returns {Promise<boolean>}
  */
-export async function updateGameSession(sessionId, updates = {}) {
+export async function updateGameSession(sessionId, updates = {}, customClient = null) {
   if (isLocalSession(sessionId)) return true;
+
+  const client = customClient || supabase;
 
   try {
     const payload = { ...updates };
@@ -135,12 +308,46 @@ export async function updateGameSession(sessionId, updates = {}) {
         .filter(n => !isNaN(n));
     }
 
-    const { error } = await supabase
+    // If client supports RPC and is the production Supabase client, prioritize secure action submission
+    if (typeof client?.rpc === 'function') {
+      let action = 'SYNC_STATE';
+      if (payload.status === 'finished') {
+        action = 'FINISH_GAME';
+      } else if (payload.used_tiles || payload.tile_id) {
+        action = 'ANSWER_QUESTION';
+      } else if (payload.team_a_cards || payload.team_b_cards) {
+        action = 'USE_CARD';
+      } else if (payload.current_turn && Object.keys(payload).length === 1) {
+        action = 'SWITCH_TURN';
+      } else if ((payload.team_a_score !== undefined || payload.team_b_score !== undefined) && !payload.used_tiles) {
+        action = 'ADJUST_SCORE';
+      }
+
+      const res = await submitSecureAction(sessionId, action, payload, client);
+      if (res.success) {
+        return true;
+      }
+    }
+
+    // Direct table update (fallback for mock test clients or unmigrated environments)
+    const { error } = await client
       .from('game_sessions')
       .update(payload)
       .eq('id', sessionId);
 
     if (error) {
+      // Graceful fallback if remote database schema has not yet applied the used_tiles migration (PGRST204)
+      if (error.code === 'PGRST204' && 'used_tiles' in payload) {
+        const { used_tiles: _omitted, ...fallbackPayload } = payload;
+        const retryResult = await client
+          .from('game_sessions')
+          .update(fallbackPayload)
+          .eq('id', sessionId);
+        if (!retryResult.error) {
+          console.warn('Remote session updated without used_tiles (pending database schema migration)');
+          return true;
+        }
+      }
       console.warn('Remote session update warning:', error);
       return false;
     }
@@ -194,6 +401,7 @@ export function subscribeToSession(sessionId, onUpdate) {
 
 /**
  * Persists session state to sessionStorage for recovery after page reload.
+ * Preserves the active match session when visiting administrative views ('admin').
  * 
  * @param {Object|null} session
  * @param {string} currentView
@@ -204,6 +412,10 @@ export function saveSessionToStorage(session, currentView) {
     if (currentView === 'game' && session) {
       sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
       sessionStorage.setItem(VIEW_STORAGE_KEY, 'game');
+    } else if (currentView === 'admin' && session) {
+      // Retain active match session while administrator manages questions
+      sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+      sessionStorage.setItem(VIEW_STORAGE_KEY, 'admin');
     } else {
       sessionStorage.removeItem(SESSION_STORAGE_KEY);
       sessionStorage.removeItem(VIEW_STORAGE_KEY);
@@ -223,10 +435,10 @@ export function getStoredSession() {
     if (typeof sessionStorage === 'undefined') return { session: null, view: 'landing' };
     const savedView = sessionStorage.getItem(VIEW_STORAGE_KEY);
     const savedSession = sessionStorage.getItem(SESSION_STORAGE_KEY);
-    if (savedView === 'game' && savedSession) {
+    if ((savedView === 'game' || savedView === 'admin') && savedSession) {
       const parsed = JSON.parse(savedSession);
       const session = isFfaSession(parsed) ? restoreFfaSession(parsed) : parsed;
-      return { session, view: 'game' };
+      return { session, view: savedView };
     }
   } catch {
     // sessionStorage unavailable
@@ -240,6 +452,15 @@ export function getStoredSession() {
 export function clearStoredSession() {
   try {
     if (typeof sessionStorage === 'undefined') return;
+    const saved = sessionStorage.getItem(SESSION_STORAGE_KEY);
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (parsed?.id) clearSessionSecret(parsed.id);
+      } catch {
+        // ignore
+      }
+    }
     sessionStorage.removeItem(SESSION_STORAGE_KEY);
     sessionStorage.removeItem(VIEW_STORAGE_KEY);
   } catch {

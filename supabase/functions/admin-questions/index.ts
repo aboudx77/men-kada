@@ -1,0 +1,705 @@
+/**
+ * Supabase Edge Function: admin-questions
+ * 
+ * Secure server-side endpoint for Men Kada trivia question administration.
+ * - Authenticates callers via cryptographically verified Clerk JWT against Clerk's public JWKS.
+ * - Authorizes operations against a server-side administrator allowlist (ADMIN_USER_IDS).
+ * - Executes privileged CRUD and bulk-import operations via Supabase service_role key.
+ * - Validates all inputs server-side, enforcing game engine point levels and schema rules.
+ */
+
+import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
+import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { authenticateAdmin, normalizeIssuer } from "./auth.ts";
+import {
+  parseCorsAllowedOrigins,
+  isOriginAllowed,
+  buildCorsHeaders,
+  isExplicitDevEnvironment,
+} from "./cors.ts";
+import { normalizeArabicText, isUniqueViolation } from "./dedup.ts";
+
+export { normalizeIssuer, parseCorsAllowedOrigins, isOriginAllowed, buildCorsHeaders, normalizeArabicText, isUniqueViolation, isExplicitDevEnvironment };
+
+const ALLOWED_POINTS = Object.freeze([200, 400, 600, 800]);
+const MAX_BULK_IMPORT_LIMIT = 200;
+
+/**
+ * Authoritative list of recognized category IDs.
+ * MUST stay synchronized with frontend/src/data/categories.js ALL_CATEGORIES.
+ */
+export const VALID_CATEGORIES = Object.freeze([
+  // Active playable categories
+  "مشاهير وشخصيات سورية",
+  "أمثال ومصطلحات محكية",
+  "دراما وتلفزيون سوري",
+  "جغرافيا ومعالم وآثار",
+  "مطبخ ونَفَس أكل",
+  "سبيستون وجيل الطيبين",
+  // Upcoming catalog categories
+  "كأس سوريا ورياضة زمان",
+  "قدود وموشحات حلبية",
+  "حارات دمشق وعمارة زمان",
+  "سينما ومسرح سوري",
+  "عادات وتقاليد وضيافة",
+  "بادية وسهل وجبل",
+  "الثورة السورية",
+]);
+
+
+
+
+
+function isValidHttpUrl(str: string): boolean {
+  try {
+    const url = new URL(str);
+    return url.protocol === "http:" || url.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Validates a single question object against schema rules and authoritative categories.
+ */
+export function validateQuestionInput(input: any): { valid: boolean; error?: string; sanitized?: any } {
+  if (!input || typeof input !== "object") {
+    return { valid: false, error: "Invalid request payload. Must be a JSON object." };
+  }
+
+  const category = typeof input.category === "string" ? input.category.trim() : "";
+  const points = Number(input.points);
+  const question_text = typeof input.question_text === "string" 
+    ? input.question_text.trim() 
+    : (typeof input.question === "string" ? input.question.trim() : "");
+  const approved_answer = typeof input.approved_answer === "string" 
+    ? input.approved_answer.trim() 
+    : (typeof input.answer === "string" ? input.answer.trim() : "");
+  const hint = typeof input.hint === "string" ? input.hint.trim() : "";
+  const ai_hint = typeof input.ai_hint === "string" ? input.ai_hint.trim() : "";
+
+  if (!category) return { valid: false, error: "حقل الفئة (category) مطلوب." };
+  if (!VALID_CATEGORIES.includes(category)) {
+    return { valid: false, error: `الفئة "${category}" غير معروفة في قائمة فئات اللعبة المعتمدة.` };
+  }
+  if (!question_text) return { valid: false, error: "حقل نص السؤال (question_text) مطلوب." };
+  if (!approved_answer) return { valid: false, error: "حقل الإجابة المعتمدة (approved_answer) مطلوب." };
+  if (!ALLOWED_POINTS.includes(points)) {
+    return { valid: false, error: `قيمة النقاط (${points}) غير صالحة. القيم المسموحة: ${ALLOWED_POINTS.join("، ")}.` };
+  }
+
+  // Media Type and Media URL Validation
+  const ALLOWED_MEDIA_TYPES = ["none", "image", "audio", "video"];
+  let media_type = "none";
+  if (input.media_type !== undefined && input.media_type !== null) {
+    if (typeof input.media_type !== "string") {
+      return { valid: false, error: "نوع الوسائط غير صالح. القيم المسموحة: none, image, audio, video." };
+    }
+    const normalizedType = input.media_type.trim().toLowerCase();
+    if (!ALLOWED_MEDIA_TYPES.includes(normalizedType)) {
+      return { valid: false, error: "نوع الوسائط غير صالح. القيم المسموحة: none, image, audio, video." };
+    }
+    media_type = normalizedType;
+  }
+
+  let media_url: string | null = null;
+  if (media_type !== "none") {
+    const rawUrl = typeof input.media_url === "string" ? input.media_url.trim() : "";
+    if (!rawUrl) {
+      return { valid: false, error: "رابط الوسائط مطلوب عند اختيار نوع وسائط." };
+    }
+    if (!isValidHttpUrl(rawUrl)) {
+      return { valid: false, error: "رابط الوسائط غير صالح. يجب أن يبدأ بـ http:// أو https://." };
+    }
+    media_url = rawUrl;
+  } else {
+    media_url = null;
+  }
+
+  return {
+    valid: true,
+    sanitized: {
+      category,
+      points,
+      question_text,
+      approved_answer,
+      hint,
+      ai_hint,
+      media_type,
+      media_url,
+    },
+  };
+}
+
+export interface PaginationParams {
+  limit: number;
+  offset: number;
+  page?: number;
+}
+
+/**
+ * Validates and sanitizes server-side pagination query parameters.
+ * Defaults limit to 50, enforces a maximum ceiling of 200, and rejects negative values.
+ */
+export function parsePaginationParams(
+  url: URL
+): { valid: true; params: PaginationParams } | { valid: false; error: string } {
+  const DEFAULT_LIMIT = 50;
+  const MAX_LIMIT = 200;
+
+  const limitRaw = url.searchParams.get("limit") || url.searchParams.get("pageSize");
+  const offsetRaw = url.searchParams.get("offset");
+  const pageRaw = url.searchParams.get("page");
+
+  let limit = DEFAULT_LIMIT;
+  if (limitRaw !== null) {
+    const parsedLimit = parseInt(limitRaw, 10);
+    if (isNaN(parsedLimit) || parsedLimit < 1) {
+      return { valid: false, error: "معامل limit غير صالح. يجب أن يكون رقماً موجباً." };
+    }
+    limit = Math.min(parsedLimit, MAX_LIMIT);
+  }
+
+  let offset = 0;
+  if (offsetRaw !== null) {
+    const parsedOffset = parseInt(offsetRaw, 10);
+    if (isNaN(parsedOffset) || parsedOffset < 0) {
+      return { valid: false, error: "معامل offset غير صالح. يجب أن يكون رقماً موجباً أو صفراً." };
+    }
+    offset = parsedOffset;
+  } else if (pageRaw !== null) {
+    const parsedPage = parseInt(pageRaw, 10);
+    if (isNaN(parsedPage) || parsedPage < 1) {
+      return { valid: false, error: "معامل page غير صالح. يجب أن يكون رقماً موجباً يبدأ من 1." };
+    }
+    offset = (parsedPage - 1) * limit;
+  }
+
+  return {
+    valid: true,
+    params: {
+      limit,
+      offset,
+      page: pageRaw !== null ? parseInt(pageRaw, 10) : Math.floor(offset / limit) + 1,
+    },
+  };
+}
+
+export interface SortParams {
+  sortBy: "points" | "created_at" | "id";
+  order: "asc" | "desc";
+}
+
+/**
+ * Validates and sanitizes server-side sorting query parameters.
+ * Defaults sort_by to 'created_at' and order to 'desc'.
+ * Allows 'points', 'created_at', or 'id' for sort_by, and 'asc' or 'desc' for order.
+ * Rejects invalid sort_by or order values with an error message.
+ */
+export function parseSortParams(
+  url: URL
+): { valid: true; params: SortParams } | { valid: false; error: string } {
+  const sortByRaw = url.searchParams.get("sort_by") || url.searchParams.get("sortBy");
+  const orderRaw = url.searchParams.get("order");
+
+  let sortBy: "points" | "created_at" | "id" = "created_at";
+  if (sortByRaw !== null && sortByRaw !== "") {
+    const normalizedSortBy = sortByRaw.toLowerCase().trim();
+    if (normalizedSortBy === "points" || normalizedSortBy === "created_at" || normalizedSortBy === "id") {
+      sortBy = normalizedSortBy;
+    } else {
+      return { valid: false, error: "معامل sort_by غير صالح. القيم المسموحة: 'points' أو 'created_at' أو 'id'." };
+    }
+  }
+
+  let order: "asc" | "desc" = "desc";
+  if (orderRaw !== null && orderRaw !== "") {
+    const normalizedOrder = orderRaw.toLowerCase().trim();
+    if (normalizedOrder === "asc" || normalizedOrder === "desc") {
+      order = normalizedOrder;
+    } else {
+      return { valid: false, error: "معامل order غير صالح. القيم المسموحة: 'asc' أو 'desc'." };
+    }
+  }
+
+  return {
+    valid: true,
+    params: {
+      sortBy,
+      order,
+    },
+  };
+}
+
+export interface HandlerOptions {
+  env?: Record<string, string>;
+  authOptions?: Parameters<typeof authenticateAdmin>[1];
+  supabaseClient?: SupabaseClient | { from: (...args: any[]) => any };
+}
+
+export async function handleAdminQuestions(
+  req: Request,
+  options?: HandlerOptions
+): Promise<Response> {
+  const getEnv = (key: string): string => {
+    if (options?.env) return options.env[key] || "";
+    try {
+      // @ts-ignore Deno global
+      return typeof Deno !== "undefined" && Deno.env ? Deno.env.get(key) || "" : "";
+    } catch {
+      return "";
+    }
+  };
+
+  const originHeader = req.headers.get("Origin");
+  const envMode = (getEnv("ENVIRONMENT") || getEnv("DENO_ENV") || "").toLowerCase().trim();
+  const isDev = isExplicitDevEnvironment(envMode);
+  const corsConfigRaw = getEnv("CORS_ALLOWED_ORIGINS");
+  const corsParsed = parseCorsAllowedOrigins(corsConfigRaw, {
+    disallowLocalhost: !isDev,
+  });
+
+  const originAllowed = corsParsed.valid && isOriginAllowed(originHeader, corsParsed.origins);
+  const corsHeaders = buildCorsHeaders(originHeader, originAllowed);
+
+  function jsonResponse(data: unknown, status = 200) {
+    return new Response(JSON.stringify(data), {
+      status,
+      headers: {
+        ...corsHeaders,
+        "Content-Type": "application/json; charset=utf-8",
+      },
+    });
+  }
+
+  function errorResponse(message: string, status = 400, details?: unknown) {
+    return jsonResponse({ success: false, error: message, details }, status);
+  }
+
+  // 1. Handle CORS preflight (OPTIONS)
+  if (req.method === "OPTIONS") {
+    // If request has an unallowed origin, or CORS config is missing/invalid:
+    if (!originAllowed) {
+      return new Response(JSON.stringify({ success: false, error: "CORS origin denied" }), {
+        status: 403,
+        headers: {
+          ...corsHeaders,
+          "Content-Type": "application/json; charset=utf-8",
+        },
+      });
+    }
+    return new Response(null, { status: 204, headers: corsHeaders });
+  }
+
+  // If a browser request sends an unallowed Origin header, block with 403
+  if (originHeader && !originAllowed) {
+    return errorResponse("CORS origin denied", 403);
+  }
+
+  // 2. Strict Authentication & Authorization Guard
+  const auth = await authenticateAdmin(req, {
+    ...options?.authOptions,
+    env: options?.authOptions?.env || options?.env,
+  });
+  if (!auth.authorized) {
+    return errorResponse(auth.error || "Unauthorized", auth.status || 401);
+  }
+
+  // 3. Initialize Privileged Database Client (service_role)
+  let supabase: SupabaseClient | { from: (...args: any[]) => any };
+  if (options?.supabaseClient) {
+    supabase = options.supabaseClient;
+  } else {
+    const supabaseUrl = getEnv("SUPABASE_URL");
+    const serviceRoleKey = getEnv("SUPABASE_SERVICE_ROLE_KEY");
+
+    if (!supabaseUrl || !serviceRoleKey) {
+      console.error("Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY in environment.");
+      return errorResponse("Database configuration error on the server.", 500);
+    }
+
+    supabase = createClient(supabaseUrl, serviceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+  }
+
+  const url = new URL(req.url);
+  const pathname = url.pathname.replace(/\/$/, "");
+  const pathParts = pathname.split("/").filter(Boolean);
+  // Last segment might be the question ID or 'import'
+  const lastSegment = pathParts[pathParts.length - 1] || "";
+  const isImportRoute = lastSegment === "import" || url.searchParams.get("action") === "import";
+  const idFromParam = parseInt(url.searchParams.get("id") || lastSegment, 10);
+  const questionId = !isNaN(idFromParam) && idFromParam > 0 ? idFromParam : null;
+
+
+
+  try {
+    // =========================================================================
+    // GET: List questions with optional search and filters, plus pagination
+    // =========================================================================
+    if (req.method === "GET") {
+      const action = url.searchParams.get("action");
+      if (action === "summary" || url.searchParams.get("summary") === "true") {
+        const { data, error } = await supabase
+          .from("questions")
+          .select("id, category, points");
+        if (error) {
+          console.error("Error fetching questions summary from DB:", error.message);
+          return errorResponse("تعذر جلب ملخص بنك الأسئلة من قاعدة البيانات.", 400);
+        }
+        return jsonResponse({ success: true, summary: data || [] });
+      }
+
+      const paginationResult = parsePaginationParams(url);
+      if (!paginationResult.valid) {
+        return errorResponse(paginationResult.error, 400);
+      }
+      const { limit, offset, page } = paginationResult.params;
+
+      const sortResult = parseSortParams(url);
+      if (!sortResult.valid) {
+        return errorResponse(sortResult.error, 400);
+      }
+      const { sortBy, order } = sortResult.params;
+
+      let query = supabase
+        .from("questions")
+        .select("*", { count: "exact" });
+
+      if (sortBy === "points") {
+        query = query
+          .order("points", { ascending: order === "asc" })
+          .order("id", { ascending: true });
+      } else {
+        // Safe sorting for date/newest (created_at or id):
+        // Orders by id descending to yield newest questions first, avoiding
+        // "column questions.created_at does not exist" on databases lacking created_at column.
+        query = query.order("id", { ascending: order === "asc" });
+      }
+
+      const categoryFilter = url.searchParams.get("category");
+      if (categoryFilter && categoryFilter !== "all") {
+        query = query.eq("category", categoryFilter);
+      }
+
+      const pointsFilter = url.searchParams.get("points");
+      if (pointsFilter && pointsFilter !== "all") {
+        const pts = parseInt(pointsFilter, 10);
+        if (!isNaN(pts)) query = query.eq("points", pts);
+      }
+
+      const searchRaw = url.searchParams.get("search");
+      if (searchRaw) {
+        const search = searchRaw.trim();
+        if (search.length > 100) {
+          return errorResponse("نص البحث طويل جداً (الحد الأقصى 100 حرف).", 400);
+        }
+        if (search.length > 0) {
+          // Strip ASCII control characters:
+          const sanitized = search.replace(/[\x00-\x1F\x7F]/g, "");
+          // In PostgREST .or() filter grammar, double-quote operand to safely wrap commas/parentheses
+          const escaped = sanitized.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+          query = query.or(`question_text.ilike."%${escaped}%",approved_answer.ilike."%${escaped}%"`);
+        }
+      }
+
+      // Enforce server range pagination
+      query = query.range(offset, offset + limit - 1);
+
+      const { data, count, error } = await query;
+      if (error) {
+        console.error("Error fetching questions from DB:", error.message);
+        return errorResponse("معيار البحث غير صالح أو تعذر جلب قائمة الأسئلة من قاعدة البيانات.", 400);
+      }
+
+      const total = count ?? (data ? data.length : 0);
+      const totalPages = Math.max(1, Math.ceil(total / limit));
+
+      return jsonResponse({
+        success: true,
+        questions: data || [],
+        total,
+        sort: { sortBy, order },
+        pagination: {
+          total,
+          limit,
+          offset,
+          page: page || Math.floor(offset / limit) + 1,
+          totalPages,
+          count: data ? data.length : 0,
+        },
+      });
+    }
+
+    // =========================================================================
+    // POST: Bulk Import or Single Question Creation
+    // =========================================================================
+    if (req.method === "POST") {
+      const body = await req.json().catch(() => null);
+      if (!body) return errorResponse("جسم الطلب (Request body) فارغ أو غير صالح.", 400);
+
+      // Branch A: Bulk Import
+      if (isImportRoute || Array.isArray(body.questions)) {
+        const rawBatch = Array.isArray(body.questions) ? body.questions : (Array.isArray(body) ? body : []);
+        if (rawBatch.length === 0) {
+          return errorResponse("دفعة الاستيراد فارغة ولا تحتوي على أسئلة.", 400);
+        }
+        if (rawBatch.length > MAX_BULK_IMPORT_LIMIT) {
+          return errorResponse(`تجاوز عدد الأسئلة الحد الأقصى للدفعة (${MAX_BULK_IMPORT_LIMIT} سؤالاً). تم إرسال ${rawBatch.length}.`, 400);
+        }
+
+        const sanitizedBatch = [];
+        const batchErrors = [];
+        const rowNumbers: number[] = [];
+
+        for (let i = 0; i < rawBatch.length; i++) {
+          const item = rawBatch[i];
+          const rowNum = typeof item?.rowNumber === "number"
+            ? item.rowNumber
+            : typeof item?.row_number === "number"
+            ? item.row_number
+            : (i + 1);
+          rowNumbers.push(rowNum);
+
+          const val = validateQuestionInput(item);
+          if (!val.valid) {
+            batchErrors.push({ rowNumber: rowNum, error: val.error });
+          } else {
+            sanitizedBatch.push(val.sanitized);
+          }
+        }
+
+        // Strict Atomicity rule: If ANY row is invalid, abort entire request!
+        if (batchErrors.length > 0) {
+          return errorResponse(
+            `فشل التحقق من صحة الدفعة: يوجد ${batchErrors.length} سطر غير صالح. تم إلغاء عملية الاستيراد بالكامل دون حفظ أي بيانات.`,
+            400,
+            batchErrors
+          );
+        }
+
+        // Intra-batch duplicate check: reject the entire batch if it contains internal duplicates
+        const seenInBatch = new Map<string, number>();
+        const batchDuplicateErrors = [];
+
+        for (let i = 0; i < sanitizedBatch.length; i++) {
+          const rowNum = rowNumbers[i];
+          const norm = normalizeArabicText(sanitizedBatch[i].question_text);
+          if (seenInBatch.has(norm)) {
+            const firstRow = seenInBatch.get(norm)!;
+            batchDuplicateErrors.push({
+              rowNumber: rowNum,
+              error: `سؤال مكرر داخل نفس الدفعة (مطابق للسطر ${firstRow}).`,
+            });
+          } else {
+            seenInBatch.set(norm, rowNum);
+          }
+        }
+
+        if (batchDuplicateErrors.length > 0) {
+          return errorResponse(
+            `فشل استيراد الدفعة: يوجد ${batchDuplicateErrors.length} سؤال مكرر داخل الدفعة نفسها. تم إلغاء العملية بالكامل دون حفظ أي بيانات.`,
+            400,
+            batchDuplicateErrors
+          );
+        }
+
+        // Pre-check DB duplicates for Bulk Import (defense-in-depth before UNIQUE INDEX is enforced)
+        const { data: existingQuestions, error: checkError } = await supabase
+          .from("questions")
+          .select("id, question_text");
+
+        if (checkError) {
+          console.error("Error querying existing questions for bulk duplicate check:", checkError.message);
+          return errorResponse("تعذر التحقق من تكرار الأسئلة بسبب خطأ في قاعدة البيانات.", 500);
+        }
+
+        const existingNormalizedSet = new Set(
+          (existingQuestions || []).map((q: any) => normalizeArabicText(q.question_text || q.question))
+        );
+
+        const dbDuplicateErrors = [];
+        for (let i = 0; i < sanitizedBatch.length; i++) {
+          const rowNum = rowNumbers[i];
+          const norm = normalizeArabicText(sanitizedBatch[i].question_text);
+          if (existingNormalizedSet.has(norm)) {
+            dbDuplicateErrors.push({
+              rowNumber: rowNum,
+              error: "سؤال موجود مسبقاً في بنك الأسئلة ولا يمكن تكراره.",
+            });
+          }
+        }
+
+        if (dbDuplicateErrors.length > 0) {
+          return errorResponse(
+            `فشل استيراد الدفعة: يوجد ${dbDuplicateErrors.length} سؤال مكرر وموجود مسبقاً في بنك الأسئلة. تم إلغاء العملية بالكامل للحفاظ على الذرية دون حفظ أي بيانات.`,
+            409,
+            dbDuplicateErrors
+          );
+        }
+
+        // Attach canonical normalized_text to each question in the batch
+        const rowsToInsert = sanitizedBatch.map((q) => ({
+          ...q,
+          normalized_text: normalizeArabicText(q.question_text),
+        }));
+
+        // Execute bulk insert in single PostgreSQL statement
+        const { data, error } = await supabase.from("questions").insert(rowsToInsert).select();
+        if (error) {
+          console.error("Bulk insert database error:", error.message, (error as any).code);
+          if (isUniqueViolation(error)) {
+            return errorResponse(
+              "فشل استيراد الدفعة: يوجد سؤال واحد أو أكثر مكرر وموجود مسبقاً في بنك الأسئلة. تم إلغاء العملية بالكامل للحفاظ على الذرية.",
+              409
+            );
+          }
+          return errorResponse("حدث خطأ بقاعدة البيانات أثناء حفظ الدفعة.", 500);
+        }
+
+        return jsonResponse({
+          success: true,
+          message: `تم استيراد ${data?.length || sanitizedBatch.length} سؤالاً بنجاح وحفظها في قاعدة البيانات.`,
+          importedCount: data?.length || sanitizedBatch.length,
+          questions: data || [],
+        }, 201);
+      }
+
+      // Branch B: Single Question Creation
+      const val = validateQuestionInput(body);
+      if (!val.valid) return errorResponse(val.error || "بيانات السؤال غير مكتملة.", 400);
+
+      // Duplicate Check: Verify that no existing question shares the same normalized text
+      const normalizedTarget = normalizeArabicText(val.sanitized.question_text);
+
+      const { data: existingQuestions, error: checkError } = await supabase
+        .from("questions")
+        .select("id, question_text");
+
+      if (checkError) {
+        console.error("Error querying existing questions for duplicate check:", checkError.message);
+        return errorResponse("تعذر التحقق من تكرار السؤال بسبب خطأ في قاعدة البيانات.", 500);
+      }
+
+      const isDuplicate = (existingQuestions || []).some(
+        (q: any) => normalizeArabicText(q.question_text || q.question) === normalizedTarget
+      );
+
+      if (isDuplicate) {
+        return errorResponse("هذا السؤال موجود مسبقاً في بنك الأسئلة ولا يمكن تكراره.", 409);
+      }
+
+      const payload = {
+        ...val.sanitized,
+        normalized_text: normalizedTarget,
+      };
+
+      const { data, error } = await supabase.from("questions").insert([payload]).select().single();
+      if (error) {
+        console.error("Insert question error:", error.message, (error as any).code);
+        if (isUniqueViolation(error)) {
+          return errorResponse("هذا السؤال موجود مسبقاً في بنك الأسئلة ولا يمكن تكراره.", 409);
+        }
+        return errorResponse("فشل إدخال السؤال في قاعدة البيانات.", 500);
+      }
+
+      return jsonResponse({ success: true, message: "تمت إضافة السؤال بنجاح.", question: data }, 201);
+    }
+
+    // =========================================================================
+    // PUT: Update an existing question by ID
+    // =========================================================================
+    if (req.method === "PUT") {
+      const body = await req.json().catch(() => null);
+      if (!body) return errorResponse("جسم الطلب فارغ.", 400);
+
+      const targetId = questionId || parseInt(String(body.id), 10);
+      if (!targetId || isNaN(targetId)) {
+        return errorResponse("معرّف السؤال (Question ID) مفقود أو غير صالح للتعديل.", 400);
+      }
+
+      const val = validateQuestionInput(body);
+      if (!val.valid) return errorResponse(val.error || "بيانات التعديل غير صالحة.", 400);
+
+      const normalizedTarget = normalizeArabicText(val.sanitized.question_text);
+
+      // Pre-check for duplicate if text matches an existing question (excluding self ID!)
+      const { data: existingQuestions, error: checkError } = await supabase
+        .from("questions")
+        .select("id, question_text")
+        .neq("id", targetId);
+
+      if (checkError) {
+        console.error("Error querying existing questions for update duplicate check:", checkError.message);
+        return errorResponse("تعذر التحقق من تكرار السؤال بسبب خطأ في قاعدة البيانات.", 500);
+      }
+
+      const isDuplicate = (existingQuestions || []).some(
+        (q: any) => normalizeArabicText(q.question_text || q.question) === normalizedTarget
+      );
+
+      if (isDuplicate) {
+        return errorResponse("لا يمكن تعديل السؤال لأن النص الجديد مكرر وموجود مسبقاً في بنك الأسئلة.", 409);
+      }
+
+      const updatePayload = {
+        ...val.sanitized,
+        normalized_text: normalizedTarget,
+      };
+
+      const { data, error } = await supabase
+        .from("questions")
+        .update(updatePayload)
+        .eq("id", targetId)
+        .select()
+        .single();
+
+      if (error) {
+        console.error("Update question error:", error.message, (error as any).code);
+        if (isUniqueViolation(error)) {
+          return errorResponse("لا يمكن تعديل السؤال لأن النص الجديد مكرر وموجود مسبقاً في بنك الأسئلة.", 409);
+        }
+        return errorResponse("فشل تحديث السؤال في قاعدة البيانات.", 500);
+      }
+
+      return jsonResponse({ success: true, message: "تم تحديث السؤال بنجاح.", question: data });
+    }
+
+    // =========================================================================
+    // DELETE: Delete a question by ID
+    // =========================================================================
+    if (req.method === "DELETE") {
+      let targetId = questionId;
+      if (!targetId) {
+        const body = await req.json().catch(() => null);
+        if (body?.id) targetId = parseInt(String(body.id), 10);
+      }
+
+      if (!targetId || isNaN(targetId)) {
+        return errorResponse("معرّف السؤال (Question ID) مفقود أو غير صالح للحذف.", 400);
+      }
+
+      const { error } = await supabase.from("questions").delete().eq("id", targetId);
+      if (error) {
+        console.error("Delete question error:", error.message);
+        return errorResponse("فشل حذف السؤال من قاعدة البيانات.", 500);
+      }
+
+      return jsonResponse({ success: true, message: "تم حذف السؤال بنجاح.", deletedId: targetId });
+    }
+
+    return errorResponse(`Method ${req.method} not allowed.`, 405);
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : "Internal server error";
+    console.error("Unhandled Edge Function Exception:", message);
+    return errorResponse("حدث خطأ غير متوقع في الخادوم.", 500);
+  }
+}
+
+// Only start HTTP listener when executed as the main entry point (not when imported in tests)
+if (import.meta.main) {
+  serve(async (req: Request) => {
+    return await handleAdminQuestions(req);
+  });
+}

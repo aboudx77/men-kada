@@ -4,10 +4,15 @@
   "scripts": {
     "dev": "pnpm --filter frontend dev",
     "build": "pnpm --filter frontend build",
-    "lint": "pnpm --filter frontend lint"
+    "lint": "pnpm --filter frontend lint",
+    "test": "npm --prefix frontend test",
+    "test:edge": "deno test --allow-all --config supabase/functions/deno.json supabase/functions/admin-questions/auth.test.ts",
+    "test:db": "deno run --allow-all --node-modules-dir=false scripts/test-real-postgres.ts",
+    "audit:config": "node scripts/verify-production-config.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.117.3",
     "dotenv": "^18.0.6"
-  }
+  },
+  "workspaces": ["frontend"]
 }

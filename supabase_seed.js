@@ -16,6 +16,22 @@ if (!supabaseUrl || !supabaseKey) {
 
 const supabase = createClient(supabaseUrl, supabaseKey);
 
+/**
+ * Normalizes Arabic text for duplicate comparison (matches csvParser.js and admin-questions/index.ts).
+ */
+function normalizeArabicText(str = '') {
+  if (typeof str !== 'string') return '';
+  return str
+    .replace(/[\u064B-\u065F\u0670]/g, '') // remove tashkeel/harakat
+    .replace(/[إأآا]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/[.,!؟?;:—\-_'"`~()[\]{}]/g, '') // strip punctuation
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
 async function seedData() {
   const rootDataPath = path.join(__dirname, 'syrian_trivia_questions.json');
   const fallbackDataPath = path.join(__dirname, 'frontend', 'src', 'data', 'questions.json');
@@ -37,12 +53,13 @@ async function seedData() {
     return;
   }
 
-  // Format questions for Supabase insertion with preserved original IDs
+  // Format questions for Supabase insertion with preserved original IDs and canonical normalized_text
   const formattedQuestions = questionsList.map(q => ({
     id: q.id,
     category: q.category,
     points: q.points,
     question_text: q.question,
+    normalized_text: normalizeArabicText(q.question),
     approved_answer: q.answer,
     hint: q.hint || '',
     ai_hint: q.ai_hint || ''

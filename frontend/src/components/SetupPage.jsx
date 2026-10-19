@@ -4,6 +4,8 @@ import { ALL_CATEGORIES, TACTICAL_CARDS } from '../data/categories';
 import CategoryIllustration from './CategoryIllustration';
 import TacticalCardIcon from './TacticalCardIcon';
 
+import { validateTeamSetup, validateFfaSetup } from '../features/game/logic/gameRules';
+
 function SetupPage({ onStartGame, onBack }) {
   const allCategories = ALL_CATEGORIES;
   const availableCards = TACTICAL_CARDS;
@@ -163,40 +165,30 @@ function SetupPage({ onStartGame, onBack }) {
 
   const handleStart = (e) => {
     e.preventDefault();
-    if (selectedCategories.length === 0) {
-      setCategoryError('يرجى اختيار فئة واحدة على الأقل للمباراة');
-      setFormError('يرجى اختيار فئة واحدة على الأقل قبل بدء المباراة');
-      return;
-    }
+
     if (gameMode === 'ffa') {
-      const activePlayers = ffaPlayers.slice(0, ffaPlayerCount);
-      const emptyNameIndices = [];
-      activePlayers.forEach((p, idx) => {
-        if (!p.name.trim()) emptyNameIndices.push(idx);
+      const result = validateFfaSetup({
+        players: ffaPlayers,
+        playerCount: ffaPlayerCount,
+        firstPlayerSelectionMethod,
+        starterPlayerId,
+        selectedCategories
       });
-      if (emptyNameIndices.length > 0) {
-        setInvalidPlayerIndices(emptyNameIndices);
-        setFormError('يرجى إدخال اسم لكل لاعب!');
+
+      if (!result.valid) {
+        if (result.invalidPlayerIndices) setInvalidPlayerIndices(result.invalidPlayerIndices);
+        if (result.cardError) setFfaCardError(result.cardError);
+        if (result.missingStarter) setMissingStarterSelection(true);
+        if (selectedCategories.length === 0) setCategoryError('يرجى اختيار فئة واحدة على الأقل للمباراة');
+        setFormError(result.error);
         return;
       }
-      for (let idx = 0; idx < activePlayers.length; idx++) {
-        const p = activePlayers[idx];
-        if (!p.cards || p.cards.length === 0) {
-          setFfaCardError({ playerIndex: idx, message: `يرجى اختيار كارت واحد على الأقل لـ ${p.name}` });
-          setFormError(`يرجى اختيار كارت واحد على الأقل لـ ${p.name}`);
-          return;
-        }
-      }
-      if (!firstPlayerSelectionMethod || !starterPlayerId) {
-        setMissingStarterSelection(true);
-        setFormError('يرجى تحديد طريقة اختيار اللاعب الأول (القرعة العشوائية أو حسب الترتيب) قبل بدء اللعبة!');
-        return;
-      }
-      // Valid FFA submission
+
       setFormError(null);
+      setCategoryError(null);
       onStartGame({
         gameMode: 'ffa',
-        players: activePlayers.map(p => ({
+        players: result.activePlayers.map(p => ({
           id: p.id,
           name: p.name.trim(),
           score: 0,
@@ -205,21 +197,30 @@ function SetupPage({ onStartGame, onBack }) {
         firstPlayerSelectionMethod,
         starterPlayerId,
         selectedCategories,
-        gameName
+        gameName: (gameName || '').trim() || 'سهرة التحدي السوري'
       });
       return;
     }
 
     // Legacy Team Mode
-    if (teamACards.length === 0 || teamBCards.length === 0) {
-      const emptySide = (teamACards.length === 0 && teamBCards.length === 0) ? 'both' : (teamACards.length === 0 ? 'A' : 'B');
-      setEmptyTeamCardSide(emptySide);
-      setFormError('يرجى اختيار كارت واحد على الأقل لكل فريق');
+    const teamResult = validateTeamSetup({
+      teamA: teamAName,
+      teamB: teamBName,
+      cardsA: teamACards,
+      cardsB: teamBCards,
+      selectedCategories
+    });
+
+    if (!teamResult.valid) {
+      if (teamResult.emptySide) setEmptyTeamCardSide(teamResult.emptySide);
+      if (selectedCategories.length === 0) setCategoryError('يرجى اختيار فئة واحدة على الأقل للمباراة');
+      setFormError(teamResult.error);
       return;
     }
-    // Valid Team submission
+
     setFormError(null);
-    onStartGame(teamAName, teamBName, teamACards, teamBCards, selectedCategories, gameName);
+    setCategoryError(null);
+    onStartGame(teamResult.cleanTeamA, teamResult.cleanTeamB, teamACards, teamBCards, selectedCategories, (gameName || '').trim() || 'سهرة التحدي السوري');
   };
 
   const filteredCategories = allCategories.filter(cat => {

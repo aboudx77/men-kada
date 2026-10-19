@@ -52,6 +52,11 @@ export function QuestionModal({
     ? (session?.active_question || swappedQuestion || question)
     : (swappedQuestion || question);
 
+  const targetMediaQuestion = currentQuestion || question;
+  const mediaUrl = targetMediaQuestion?.media_url || question?.media_url;
+  const mediaType = targetMediaQuestion?.media_type || question?.media_type;
+  const hasValidMedia = Boolean(mediaUrl && ['image', 'audio', 'video'].includes(mediaType));
+
 
   const activeQ = isFfa ? (session?.active_question || currentQuestion) : null;
   const basePoints = currentQuestion?.points || question?.points || 200;
@@ -615,33 +620,80 @@ export function QuestionModal({
             {currentQuestion.question_text || currentQuestion.question}
           </h2>
 
-          {/* Render media ONLY if the question inherently has media attached (image, video, audio) */}
-          {(currentQuestion.image_url || currentQuestion.image || currentQuestion.media_url) && (
-            <div className="arena-media-container">
-              <img
-                src={currentQuestion.image_url || currentQuestion.image || currentQuestion.media_url}
-                alt="وسائط السؤال"
-                className="arena-media-img"
-              />
+          {/* Media Rendering Container */}
+          {hasValidMedia ? (
+            <div
+              className={`arena-media-container ${mediaType === 'audio' ? 'audio' : ''}`}
+              style={{
+                display: 'flex',
+                justifyContent: 'center',
+                alignItems: 'center',
+                margin: '12px auto 20px',
+                width: '100%',
+                maxHeight: '220px',
+                background: mediaType === 'audio' ? '#f8fafc' : 'transparent',
+                border: mediaType === 'audio' ? '1.5px solid #e2e8f0' : 'none',
+                boxShadow: 'none'
+              }}
+            >
+              {mediaType === 'image' && (
+                <img
+                  src={mediaUrl}
+                  alt="وسائط السؤال"
+                  className="max-h-52 w-auto max-w-full mx-auto rounded-lg object-contain shadow-md"
+                  loading="lazy"
+                  style={{ maxHeight: '13rem', maxWidth: '100%', width: 'auto', borderRadius: '0.5rem', objectFit: 'contain' }}
+                />
+              )}
+              {mediaType === 'audio' && (
+                <audio
+                  controls
+                  controlsList="nodownload"
+                  src={mediaUrl}
+                  className="w-full max-w-md mx-auto mt-2"
+                  style={{ width: '100%', maxWidth: '28rem', marginTop: '0.5rem' }}
+                />
+              )}
+              {mediaType === 'video' && (
+                <video
+                  controls
+                  controlsList="nodownload"
+                  src={mediaUrl}
+                  className="max-h-52 w-auto max-w-full mx-auto rounded-lg shadow-md mt-2"
+                  style={{ maxHeight: '13rem', maxWidth: '100%', width: 'auto', borderRadius: '0.5rem', marginTop: '0.5rem' }}
+                />
+              )}
             </div>
-          )}
-          {(currentQuestion.video_url || currentQuestion.video) && (
-            <div className="arena-media-container">
-              <video
-                src={currentQuestion.video_url || currentQuestion.video}
-                controls
-                className="arena-media-video"
-              />
-            </div>
-          )}
-          {(currentQuestion.audio_url || currentQuestion.audio) && (
-            <div className="arena-media-container audio">
-              <audio
-                src={currentQuestion.audio_url || currentQuestion.audio}
-                controls
-                className="arena-media-audio"
-              />
-            </div>
+          ) : (
+            <>
+              {(currentQuestion?.image_url || currentQuestion?.image) && (
+                <div className="arena-media-container">
+                  <img
+                    src={currentQuestion.image_url || currentQuestion.image}
+                    alt="وسائط السؤال"
+                    className="arena-media-img"
+                  />
+                </div>
+              )}
+              {(currentQuestion?.video_url || currentQuestion?.video) && (
+                <div className="arena-media-container">
+                  <video
+                    src={currentQuestion.video_url || currentQuestion.video}
+                    controls
+                    className="arena-media-video"
+                  />
+                </div>
+              )}
+              {(currentQuestion?.audio_url || currentQuestion?.audio) && (
+                <div className="arena-media-container audio">
+                  <audio
+                    src={currentQuestion.audio_url || currentQuestion.audio}
+                    controls
+                    className="arena-media-audio"
+                  />
+                </div>
+              )}
+            </>
           )}
 
           {/* AI Hint if activated */}

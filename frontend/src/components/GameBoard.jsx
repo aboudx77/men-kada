@@ -13,7 +13,11 @@ import {
   Snowflake,
   Bomb,
   CheckCircle2,
-  X
+  X,
+  AlertTriangle,
+  RefreshCw,
+  Share2,
+  Check
 } from 'lucide-react';
 import TacticalCardIcon from './TacticalCardIcon';
 import QuestionModal from './QuestionModal';
@@ -45,17 +49,38 @@ import {
 } from '../features/game/logic/ffaSessionModel';
 import { validateBoardCardActivation } from '../features/game/logic/cardRules';
 import useFullscreen from '../features/game/hooks/useFullscreen';
-import { updateGameSession } from '../services/sessionService';
+import { updateGameSession, isLocalSession } from '../services/sessionService';
 import { fetchQuestionsBank } from '../services/questionService';
 
 function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, onBackToSetup, onExitToHome }) {
   const isFfa = isFfaSession(session);
   const [boardColumns, setBoardColumns] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [boardError, setBoardError] = useState(null);
   const [activeQuestion, setActiveQuestion] = useState(() => session?.active_question || null);
   const [showVictory, setShowVictory] = useState(() => session?.status === 'finished');
   const [dismissedVictory, setDismissedVictory] = useState(false);
   const [victoryReason, setVictoryReason] = useState(() => session?.victory_reason || null);
+  const [copiedShareLink, setCopiedShareLink] = useState(false);
+
+  const sessionId = session?.id;
+  const inviteToken = session?._teamBInviteToken;
+  const handleShareSession = useCallback(() => {
+    if (typeof window === 'undefined' || !sessionId) return;
+    const shareUrl = inviteToken
+      ? `${window.location.origin}/?session=${encodeURIComponent(sessionId)}&invite=${encodeURIComponent(inviteToken)}`
+      : `${window.location.origin}/?session=${encodeURIComponent(sessionId)}`;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(shareUrl).then(() => {
+          setCopiedShareLink(true);
+          setTimeout(() => setCopiedShareLink(false), 2500);
+        });
+      }
+    } catch {
+      // ignore
+    }
+  }, [sessionId, inviteToken]);
 
   // Initial cards reference for showing assists status
   const [initialCardsA] = useState(session.initial_team_a_cards || session.team_a_cards || ['swap', 'expert', 'double']);
@@ -158,7 +183,32 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
   const fetchBoardQuestions = useCallback(async () => {
     try {
       setLoading(true);
-      const questionsData = await fetchQuestionsBank();
+      setBoardError(null);
+      const res = await fetchQuestionsBank({ withStatus: true });
+      const questionsData = res?.data || (Array.isArray(res) ? res : []);
+      const fetchError = res?.error || null;
+      const isEmpty = Boolean(res?.isEmpty || questionsData.length === 0);
+
+      if (fetchError) {
+        setBoardError({
+          type: 'network',
+          title: 'تعذر الاتصال بخادم الأسئلة',
+          message: 'حدث خطأ أثناء تحميل بنك الأسئلة من قاعدة البيانات. يرجى التحقق من اتصالك بالإنترنت والمحاولة مجدداً.'
+        });
+        setBoardColumns([]);
+        return;
+      }
+
+      if (isEmpty || questionsData.length === 0) {
+        setBoardError({
+          type: 'empty',
+          title: 'بنك الأسئلة فارغ حالياً',
+          message: 'لا توجد أسئلة مسجلة في قاعدة البيانات حالياً. يرجى من المشرف إضافة أو استيراد أسئلة جديدة من لوحة الإدارة.'
+        });
+        setBoardColumns([]);
+        return;
+      }
+
       setAllQuestionsList(questionsData);
 
       const { columns: cols, boardDbIds } = buildBoardColumns({
@@ -166,11 +216,27 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
         selectedCategories: session.selected_categories,
         sessionId: session.id
       });
-      saveRecentlySeenQuestionIds(boardDbIds);
 
+      if (!cols || cols.length === 0 || cols.every(c => (!c.questionsA?.length && !c.questionsB?.length))) {
+        setBoardError({
+          type: 'insufficient',
+          title: 'رصيد الأسئلة غير كافٍ',
+          message: 'لا تتوفر أسئلة كافية في الفئات الـ ٦ المختارة لتشكيل لوحة اللعبة. يرجى اختيار فئات أخرى أو إضافة أسئلة للفئات الحالية.'
+        });
+        setBoardColumns([]);
+        return;
+      }
+
+      saveRecentlySeenQuestionIds(boardDbIds);
       setBoardColumns(cols);
     } catch (err) {
       console.error('Error fetching questions:', err);
+      setBoardError({
+        type: 'exception',
+        title: 'خطأ غير متوقع',
+        message: 'حدث خطأ أثناء تجهيز لوحة الأسئلة. يرجى إعادة المحاولة.'
+      });
+      setBoardColumns([]);
     } finally {
       setLoading(false);
     }
@@ -615,7 +681,7 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
     } else {
       newB = newB + delta;
     }
-    const updatePayload = { team_a_score: newA, team_b_score: newB };
+    const updatePayload = { team_a_score: newA, team_b_score: newB, team, delta };
     setSession(prev => ({ ...prev, ...updatePayload }));
     updateGameSession(session?.id, updatePayload);
   };
@@ -628,7 +694,9 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
     setSession(prev => {
       const currentCards = isTeamA ? (prev.team_a_cards || []) : (prev.team_b_cards || []);
       const newCards = currentCards.filter(c => c !== cardId);
-      const updatePayload = isTeamA ? { team_a_cards: newCards } : { team_b_cards: newCards };
+      const updatePayload = isTeamA
+        ? { team_a_cards: newCards, card_id: cardId, team_side: 'Team A' }
+        : { team_b_cards: newCards, card_id: cardId, team_side: 'Team B' };
       updateGameSession(prev?.id, updatePayload);
       return { ...prev, ...updatePayload };
     });
@@ -678,7 +746,14 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
         used_tiles: newUsedTiles,
         team_a_score: newScoreA,
         team_b_score: newScoreB,
-        current_turn: nextTurn
+        current_turn: nextTurn,
+        points,
+        award_points: awardPoints,
+        penalty_points: penaltyPoints,
+        winner_team: winnerTeam,
+        penalized_team: resolvedPenalizedTeam,
+        question_id: activeQuestion?.id || questionId,
+        tile_id: answeredTileId
       };
 
       updateGameSession(prev?.id, updatePayload);
@@ -761,6 +836,18 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
             <span>{isFullscreen ? 'تصغير' : 'ملء الشاشة'}</span>
             {isFullscreen ? <Minimize size={16} /> : <Maximize size={16} />}
           </button>
+          {!isLocalSession(session?.id) && (
+            <button
+              type="button"
+              className="seenjeem-nav-btn"
+              onClick={handleShareSession}
+              title="مشاركة رابط الجلسة للعب الجماعي أو المشاهدة"
+              aria-label="مشاركة رابط الجلسة"
+            >
+              <span>{copiedShareLink ? 'تم النسخ!' : 'مشاركة'}</span>
+              {copiedShareLink ? <Check size={16} color="#16a34a" /> : <Share2 size={16} />}
+            </button>
+          )}
           <button
             type="button"
             className="seenjeem-nav-btn"
@@ -865,6 +952,97 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
         {loading ? (
           <div className="seenjeem-loading-state">
             جاري تجهيز لوحة الأسئلة السورية...
+          </div>
+        ) : boardError ? (
+          <div
+            className="seenjeem-board-error-card"
+            style={{
+              maxWidth: '560px',
+              margin: '60px auto',
+              background: '#ffffff',
+              borderRadius: '24px',
+              padding: '40px 32px',
+              textAlign: 'center',
+              boxShadow: '0 20px 40px -15px rgba(0, 0, 0, 0.08)',
+              border: '2px solid #fee2e2'
+            }}
+          >
+            <div
+              style={{
+                width: '64px',
+                height: '64px',
+                borderRadius: '50%',
+                background: '#fef2f2',
+                color: '#ef4444',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                margin: '0 auto 20px'
+              }}
+            >
+              <AlertTriangle size={36} />
+            </div>
+            <h2 style={{ fontSize: '1.4rem', fontWeight: 800, color: '#1e293b', marginBottom: '10px' }}>
+              {boardError.title}
+            </h2>
+            <p style={{ color: '#64748b', fontSize: '0.98rem', lineHeight: 1.6, marginBottom: '28px' }}>
+              {boardError.message}
+            </p>
+            <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn-start-game"
+                onClick={fetchBoardQuestions}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  padding: '12px 24px',
+                  fontSize: '0.95rem',
+                  fontWeight: 800,
+                  borderRadius: 'var(--radius-pill)',
+                  cursor: 'pointer'
+                }}
+              >
+                <RefreshCw size={18} />
+                <span>إعادة المحاولة</span>
+              </button>
+              {onBackToSetup && (
+                <button
+                  type="button"
+                  onClick={onBackToSetup}
+                  style={{
+                    background: '#f1f5f9',
+                    color: '#475569',
+                    border: '1.5px solid #cbd5e1',
+                    borderRadius: 'var(--radius-pill)',
+                    padding: '12px 20px',
+                    fontWeight: 700,
+                    fontSize: '0.95rem',
+                    cursor: 'pointer'
+                  }}
+                >
+                  الرجوع لاختيار الفئات
+                </button>
+              )}
+              {onExitToHome && (
+                <button
+                  type="button"
+                  onClick={onExitToHome}
+                  style={{
+                    background: 'transparent',
+                    color: '#94a3b8',
+                    border: 'none',
+                    padding: '12px 16px',
+                    fontWeight: 700,
+                    fontSize: '0.95rem',
+                    cursor: 'pointer'
+                  }}
+                >
+                  الرئيسية
+                </button>
+              )}
+            </div>
           </div>
         ) : (
           <div className={`seenjeem-unified-grid ${isFfa ? 'ffa-grid' : ''}`}>
