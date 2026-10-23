@@ -29,6 +29,8 @@ import {
   parseRawCSV,
   validateCSVRows,
   generateCSVTemplate,
+  formatServerConflictDetail,
+  canSubmitCSVImport,
   ALLOWED_POINT_VALUES
 } from './csvParser.js';
 import {
@@ -37,7 +39,7 @@ import {
   createAdminQuestion,
   updateAdminQuestion,
   deleteAdminQuestion,
-  importAdminQuestions
+  getEdgeFunctionUrl
 } from './adminService.js';
 
 const PAGE_SIZE = 50;
@@ -93,12 +95,16 @@ export function AdminQuestionsPage({ onBack, hasClerk }) {
   // CSV Import Modal State
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [importValidationResult, setImportValidationResult] = useState(null);
+  const [serverImportResult, setServerImportResult] = useState(null);
   const [importSubmitting, setImportSubmitting] = useState(false);
   const [selectedFileName, setSelectedFileName] = useState('');
 
   // Lock scroll when modals open
   useModalBehavior(formModalOpen, () => setFormModalOpen(false));
-  useModalBehavior(importModalOpen, () => setImportModalOpen(false));
+  useModalBehavior(importModalOpen, () => {
+    setImportModalOpen(false);
+    setServerImportResult(null);
+  });
 
   const showToast = useCallback((message, type = 'success') => {
     setToast({ message, type });
@@ -313,6 +319,7 @@ export function AdminQuestionsPage({ onBack, hasClerk }) {
     if (!file) return;
 
     setSelectedFileName(file.name);
+    setServerImportResult(null);
     const reader = new FileReader();
     reader.onload = (event) => {
       const content = event.target?.result || '';
@@ -324,19 +331,17 @@ export function AdminQuestionsPage({ onBack, hasClerk }) {
   };
 
   const handleExecuteImport = async () => {
-    if (!importValidationResult) return;
-    if (!importValidationResult.success || importValidationResult.invalidRows.length > 0) {
-      showToast('لا يمكن استيراد الملف لوجود أسطر غير صالحة. يرجى تصحيح الأخطاء وإعادة المحاولة.', 'error');
+    const gateCheck = canSubmitCSVImport(importValidationResult);
+    if (!gateCheck.canSubmit) {
+      showToast(gateCheck.reason || 'لا يمكن استيراد الملف لوجود أخطاء تمنع الاستيراد.', 'error');
       return;
     }
 
     const rowsToImport = importValidationResult.validRows;
-    if (rowsToImport.length === 0) {
-      showToast('لا توجد أسطر صالحة للاستيراد.', 'error');
-      return;
-    }
 
     setImportSubmitting(true);
+    setServerImportResult(null);
+
     try {
       const payload = rowsToImport.map(r => ({
         rowNumber: r.rowNumber,
@@ -348,14 +353,79 @@ export function AdminQuestionsPage({ onBack, hasClerk }) {
         ai_hint: r.ai_hint
       }));
 
-      const res = await importAdminQuestions(payload, getToken);
-      showToast(res.message || `تم استيراد ${res.importedCount || payload.length} سؤالاً بنجاح.`);
+      const edgeUrl = getEdgeFunctionUrl();
+      if (!edgeUrl) {
+        throw new Error('رابط Supabase Edge Function غير متوفر في متغيرات البيئة.');
+      }
+
+      let token = null;
+      if (typeof getToken === 'function') {
+        try {
+          token = await getToken();
+        } catch (tokenErr) {
+          console.warn('Failed to retrieve Clerk token:', tokenErr);
+        }
+      }
+
+      if (!token) {
+        throw new Error('يجب تسجيل الدخول بحساب المشرف المعتمد لإجراء هذه العملية.');
+      }
+
+      const res = await fetch(`${edgeUrl}?action=import`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({ questions: payload })
+      });
+
+      const json = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        const errorDetails = Array.isArray(json.details)
+          ? json.details
+          : (json.details ? [json.details] : []);
+
+        const statusCategory = res.status === 409
+          ? 'تعارض مع بنك الأسئلة'
+          : res.status === 400
+          ? 'تعارض داخل الملف أو خطأ تحقق'
+          : res.status === 500
+          ? 'خطأ في خادم قاعدة البيانات'
+          : 'فشل الاستيراد';
+
+        const fallbackMsg = res.status === 409
+          ? 'تعارض مع بنك الأسئلة: تم رفض الاستيراد بالكامل لوجود أسئلة مكررة أو شديدة الشبه.'
+          : res.status === 400
+          ? 'بيانات الاستيراد غير صالحة أو تحتوي على تكرار بين أسطر الملف.'
+          : 'حدث خطأ في خادم قاعدة البيانات أثناء معالجة الاستيراد.';
+
+        setServerImportResult({
+          status: res.status,
+          category: statusCategory,
+          message: json.error || fallbackMsg,
+          details: errorDetails
+        });
+
+        showToast(json.error || `${statusCategory} (رمز الخطأ: ${res.status}).`, 'error');
+        return;
+      }
+
+      showToast(json.message || `تم استيراد ${json.importedCount || payload.length} سؤالاً بنجاح.`);
       setImportModalOpen(false);
       setImportValidationResult(null);
+      setServerImportResult(null);
       setSelectedFileName('');
       await loadQuestions();
       await loadSummary();
     } catch (err) {
+      setServerImportResult({
+        status: 500,
+        category: 'خطأ في الاتصال',
+        message: err.message || 'حدث خطأ غير متوقع أثناء معالجة طلب الاستيراد.',
+        details: []
+      });
       showToast(err.message || 'فشل استيراد الأسئلة.', 'error');
     } finally {
       setImportSubmitting(false);
@@ -478,6 +548,7 @@ export function AdminQuestionsPage({ onBack, hasClerk }) {
               onClick={() => {
                 setImportModalOpen(true);
                 setImportValidationResult(null);
+                setServerImportResult(null);
                 setSelectedFileName('');
               }}
               style={{
@@ -1337,13 +1408,19 @@ export function AdminQuestionsPage({ onBack, hasClerk }) {
       )}
 
       {/* ==================================================================== */}
+      {/* ==================================================================== */}
       {/* CSV BULK IMPORT MODAL */}
       {/* ==================================================================== */}
       {importModalOpen && (
         <div
           className="modal-overlay"
           style={{ zIndex: 600, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-          onClick={() => setImportModalOpen(false)}
+          onClick={() => {
+            if (!importSubmitting) {
+              setImportModalOpen(false);
+              setServerImportResult(null);
+            }
+          }}
           role="dialog"
           aria-modal="true"
         >
@@ -1354,7 +1431,11 @@ export function AdminQuestionsPage({ onBack, hasClerk }) {
           >
             <button
               type="button"
-              onClick={() => setImportModalOpen(false)}
+              disabled={importSubmitting}
+              onClick={() => {
+                setImportModalOpen(false);
+                setServerImportResult(null);
+              }}
               style={{
                 position: 'absolute',
                 top: '18px',
@@ -1364,7 +1445,7 @@ export function AdminQuestionsPage({ onBack, hasClerk }) {
                 width: '32px',
                 height: '32px',
                 borderRadius: '50%',
-                cursor: 'pointer',
+                cursor: importSubmitting ? 'not-allowed' : 'pointer',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -1389,7 +1470,7 @@ export function AdminQuestionsPage({ onBack, hasClerk }) {
               textAlign: 'center',
               background: '#f8fafc',
               marginBottom: '20px',
-              cursor: 'pointer'
+              cursor: importSubmitting ? 'not-allowed' : 'pointer'
             }}>
               <FileSpreadsheet size={40} color="#0284c7" style={{ margin: '0 auto 10px' }} />
               <div style={{ fontWeight: 800, color: 'var(--text-main)', marginBottom: '4px' }}>
@@ -1401,6 +1482,7 @@ export function AdminQuestionsPage({ onBack, hasClerk }) {
               <input
                 type="file"
                 accept=".csv"
+                disabled={importSubmitting}
                 onChange={handleFileChange}
                 style={{ display: 'none' }}
                 id="csv-file-input"
@@ -1411,16 +1493,147 @@ export function AdminQuestionsPage({ onBack, hasClerk }) {
                   display: 'inline-block',
                   padding: '8px 20px',
                   borderRadius: 'var(--radius-pill)',
-                  background: '#0284c7',
+                  background: importSubmitting ? '#94a3b8' : '#0284c7',
                   color: '#ffffff',
                   fontWeight: 800,
                   fontSize: '0.88rem',
-                  cursor: 'pointer'
+                  cursor: importSubmitting ? 'not-allowed' : 'pointer'
                 }}
               >
                 تحديد الملف
               </label>
             </div>
+
+            {/* Server Import Result / Conflicts */}
+            {serverImportResult && (
+              <div style={{
+                background: serverImportResult.status === 409 ? '#fff7ed' : (serverImportResult.status === 500 ? '#fef2f2' : '#fff1f2'),
+                border: `1px solid ${serverImportResult.status === 409 ? '#fed7aa' : (serverImportResult.status === 500 ? '#fecaca' : '#fecdd3')}`,
+                borderRadius: 'var(--radius-md)',
+                padding: '16px 18px',
+                marginBottom: '18px'
+              }}>
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px', marginBottom: serverImportResult.details?.length > 0 ? '12px' : 0 }}>
+                  <AlertTriangle
+                    size={24}
+                    style={{
+                      flexShrink: 0,
+                      color: serverImportResult.status === 409 ? '#c2410c' : '#dc2626'
+                    }}
+                  />
+                  <div style={{ flex: 1 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '4px' }}>
+                      <span style={{
+                        fontSize: '0.78rem',
+                        fontWeight: 800,
+                        padding: '2px 10px',
+                        borderRadius: 'var(--radius-pill)',
+                        background: serverImportResult.status === 409 ? '#ea580c' : (serverImportResult.status === 500 ? '#991b1b' : '#dc2626'),
+                        color: '#ffffff'
+                      }}>
+                        {serverImportResult.status === 409
+                          ? 'رمز 409 — تعارض مع بنك الأسئلة'
+                          : serverImportResult.status === 400
+                          ? 'رمز 400 — تعارض داخل الملف أو خطأ تحقق'
+                          : serverImportResult.status === 500
+                          ? 'رمز 500 — خطأ في الخادم'
+                          : `رمز ${serverImportResult.status || 'خطأ'}`}
+                      </span>
+                      <strong style={{
+                        fontSize: '0.92rem',
+                        color: serverImportResult.status === 409 ? '#9a3412' : '#991b1b'
+                      }}>
+                        {serverImportResult.status === 409
+                          ? 'تم إلغاء الاستيراد بالكامل للحفاظ على الذرية وعدم تكرار الأسئلة'
+                          : serverImportResult.status === 400
+                          ? 'تم رفض الاستيراد لوجود تعارضات داخل الملف نفسه'
+                          : 'فشل استيراد الأسئلة'}
+                      </strong>
+                    </div>
+                    <p style={{
+                      fontSize: '0.88rem',
+                      margin: 0,
+                      color: serverImportResult.status === 409 ? '#7c2d12' : '#7f1d1d'
+                    }}>
+                      {serverImportResult.message}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Server Conflict Details Table */}
+                {Array.isArray(serverImportResult.details) && serverImportResult.details.length > 0 && (
+                  <div style={{ marginTop: '12px' }}>
+                    <div style={{
+                      fontWeight: 800,
+                      fontSize: '0.88rem',
+                      color: serverImportResult.status === 409 ? '#9a3412' : '#991b1b',
+                      marginBottom: '8px'
+                    }}>
+                      تفاصيل الأسطر المتعارضة ({serverImportResult.details.length} تعارض مرصود من الخادم):
+                    </div>
+                    <div style={{
+                      maxHeight: '180px',
+                      overflowY: 'auto',
+                      border: `1px solid ${serverImportResult.status === 409 ? '#fed7aa' : '#fecdd3'}`,
+                      borderRadius: 'var(--radius-md)',
+                      background: '#ffffff',
+                      fontSize: '0.82rem'
+                    }}>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'right' }}>
+                        <thead>
+                          <tr style={{
+                            background: serverImportResult.status === 409 ? '#ffedd5' : '#fee2e2',
+                            color: serverImportResult.status === 409 ? '#9a3412' : '#991b1b'
+                          }}>
+                            <th style={{ padding: '8px 12px', width: '70px' }}>السطر</th>
+                            <th style={{ padding: '8px 12px', width: '110px' }}>نوع التعارض</th>
+                            <th style={{ padding: '8px 12px' }}>تفاصيل الرسالة</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {serverImportResult.details.map((detail, idx) => {
+                            const rowNum = typeof detail?.rowNumber === 'number'
+                              ? detail.rowNumber
+                              : (typeof detail?.row === 'number' ? detail.row : (idx + 1));
+                            const isExact = detail?.matchType === 'exact_question';
+                            const matchTypeLabel = isExact
+                              ? 'تطابق تام'
+                              : (detail?.matchType ? 'تشابه قريب' : (serverImportResult.status === 409 ? 'تعارض بنك الأسئلة' : 'تعارض محلي'));
+                            const formattedMsg = formatServerConflictDetail(detail);
+
+                            return (
+                              <tr key={idx} style={{
+                                borderBottom: '1px solid #f1f5f9',
+                                background: idx % 2 === 0 ? '#ffffff' : '#fafafa'
+                              }}>
+                                <td style={{ padding: '8px 12px', fontWeight: 800, color: '#334155' }}>
+                                  {rowNum}
+                                </td>
+                                <td style={{ padding: '8px 12px' }}>
+                                  <span style={{
+                                    padding: '2px 6px',
+                                    borderRadius: 'var(--radius-pill)',
+                                    fontSize: '0.75rem',
+                                    fontWeight: 700,
+                                    background: isExact ? '#fee2e2' : '#ffedd5',
+                                    color: isExact ? '#991b1b' : '#9a3412'
+                                  }}>
+                                    {matchTypeLabel}
+                                  </span>
+                                </td>
+                                <td style={{ padding: '8px 12px', color: '#1e293b' }}>
+                                  {formattedMsg}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Validation Preview */}
             {importValidationResult && (
@@ -1439,6 +1652,25 @@ export function AdminQuestionsPage({ onBack, hasClerk }) {
                   </div>
                 ) : (
                   <div>
+                    {/* Scope Disclaimer */}
+                    <div style={{
+                      background: '#f8fafc',
+                      border: '1px solid #e2e8f0',
+                      borderRadius: 'var(--radius-md)',
+                      padding: '10px 14px',
+                      color: '#475569',
+                      fontSize: '0.82rem',
+                      marginBottom: '14px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px'
+                    }}>
+                      <AlertCircle size={18} style={{ flexShrink: 0, color: '#0284c7' }} />
+                      <span>
+                        الفحص المحلي يتحقق من صحة الأعمدة والتكرار داخل الملف فقط. سيقوم الخادم بالتحقق النهائي الموثوق لكشف الأسئلة المتطابقة والمتشابهة مع كامل قاعدة البيانات قبل الحفظ.
+                      </span>
+                    </div>
+
                     {/* Summary Badges */}
                     <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '16px' }}>
                       <div style={{ padding: '8px 14px', borderRadius: 'var(--radius-md)', background: '#f1f5f9', fontSize: '0.85rem' }}>
@@ -1454,7 +1686,7 @@ export function AdminQuestionsPage({ onBack, hasClerk }) {
                       )}
                       {(importValidationResult.internalDuplicates > 0 || importValidationResult.dbDuplicates > 0) && (
                         <div style={{ padding: '8px 14px', borderRadius: 'var(--radius-md)', background: '#fffbeb', color: '#92400e', fontSize: '0.85rem' }}>
-                          تكرار مكتشف: <strong>{importValidationResult.internalDuplicates + importValidationResult.dbDuplicates}</strong>
+                          تكرار مكتشف محلياً: <strong>{importValidationResult.internalDuplicates + importValidationResult.dbDuplicates}</strong>
                         </div>
                       )}
                     </div>
@@ -1550,13 +1782,17 @@ export function AdminQuestionsPage({ onBack, hasClerk }) {
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '16px' }}>
               <button
                 type="button"
-                onClick={() => setImportModalOpen(false)}
+                disabled={importSubmitting}
+                onClick={() => {
+                  setImportModalOpen(false);
+                  setServerImportResult(null);
+                }}
                 style={{
                   padding: '10px 18px',
                   borderRadius: 'var(--radius-pill)',
                   border: '1px solid var(--border-color)',
                   background: '#ffffff',
-                  cursor: 'pointer',
+                  cursor: importSubmitting ? 'not-allowed' : 'pointer',
                   fontWeight: 700
                 }}
               >
@@ -1572,8 +1808,8 @@ export function AdminQuestionsPage({ onBack, hasClerk }) {
                     padding: '10px 24px',
                     borderRadius: 'var(--radius-pill)',
                     border: 'none',
-                    background: (importValidationResult.invalidRows.length > 0 || importValidationResult.validRows.length === 0) ? '#cbd5e1' : 'var(--syrian-green)',
-                    color: (importValidationResult.invalidRows.length > 0 || importValidationResult.validRows.length === 0) ? '#64748b' : '#ffffff',
+                    background: (importSubmitting || importValidationResult.invalidRows.length > 0 || importValidationResult.validRows.length === 0) ? '#cbd5e1' : 'var(--syrian-green)',
+                    color: (importSubmitting || importValidationResult.invalidRows.length > 0 || importValidationResult.validRows.length === 0) ? '#64748b' : '#ffffff',
                     cursor: (importSubmitting || importValidationResult.invalidRows.length > 0 || importValidationResult.validRows.length === 0) ? 'not-allowed' : 'pointer',
                     fontWeight: 800
                   }}

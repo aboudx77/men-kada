@@ -34,7 +34,21 @@ import {
   CORS_MAX_AGE,
   isExplicitDevEnvironment,
 } from "./cors.ts";
-import { handleAdminQuestions, normalizeArabicText, isUniqueViolation } from "./index.ts";
+import {
+  handleAdminQuestions,
+  normalizeArabicText,
+  isUniqueViolation,
+  fetchAllQuestionsForDuplicateCheck,
+  DEDUP_FETCH_PAGE_SIZE,
+} from "./index.ts";
+import {
+  levenshteinDistance,
+  wordJaccardSimilarity,
+  areAnswersEquivalent,
+  extractQuestionCore,
+  isNearDuplicateQuestion,
+  detectDuplicateOrNearDuplicate,
+} from "./dedup.ts";
 
 
 // =============================================================================
@@ -1120,9 +1134,10 @@ Deno.test("Normalization: Non-string and empty inputs return empty string safely
 // =============================================================================
 
 function createMockSupabaseForDuplicateTests(
-  existingQuestions: Array<{ id: number; question_text: string }> = [],
+  existingQuestions: Array<{ id: number; question_text: string; approved_answer?: string | null }> = [],
   options: {
     failFetch?: boolean;
+    failFetchOnPage?: number;
     failInsert?: boolean;
     insertErrorCode?: string;
     insertErrorMessage?: string;
@@ -1132,11 +1147,13 @@ function createMockSupabaseForDuplicateTests(
   } = {}
 ) {
   let selectCalled = false;
+  let selectCallCount = 0;
   let insertCalled = false;
   let updateCalled = false;
   let insertedPayload: any = null;
   let updatedPayload: any = null;
   let excludedId: number | null = null;
+  const queriedRanges: Array<{ from: number; to: number }> = [];
 
   return {
     from: (table: string) => {
@@ -1144,18 +1161,34 @@ function createMockSupabaseForDuplicateTests(
       return {
         select: (cols?: string) => {
           selectCalled = true;
-          const chainable = {
+          let rangeFrom: number | null = null;
+          let rangeTo: number | null = null;
+          const chainable: any = {
+            order: (_col: string, _opts?: any) => chainable,
+            range: (from: number, to: number) => {
+              rangeFrom = from;
+              rangeTo = to;
+              queriedRanges.push({ from, to });
+              return chainable;
+            },
             neq: (col: string, val: any) => {
               if (col === "id") excludedId = Number(val);
               return chainable;
             },
             then: (resolve: (val: any) => void) => {
-              if (options.failFetch) {
+              const pageIdx = selectCallCount++;
+              if (
+                options.failFetch ||
+                (options.failFetchOnPage !== undefined && options.failFetchOnPage === pageIdx)
+              ) {
                 resolve({ data: null, error: { message: "Simulated DB read error" } });
               } else {
-                const filtered = excludedId !== null
+                let filtered = excludedId !== null
                   ? existingQuestions.filter((q) => q.id !== excludedId)
                   : existingQuestions;
+                if (rangeFrom !== null && rangeTo !== null) {
+                  filtered = filtered.slice(rangeFrom, rangeTo + 1);
+                }
                 resolve({ data: filtered, error: null });
               }
             },
@@ -1227,6 +1260,12 @@ function createMockSupabaseForDuplicateTests(
     },
     get selectCalled() {
       return selectCalled;
+    },
+    get selectCallCount() {
+      return selectCallCount;
+    },
+    get queriedRanges() {
+      return queriedRanges;
     },
     get insertCalled() {
       return insertCalled;
@@ -1879,6 +1918,1089 @@ Deno.test("Update Question: Non-duplicate database update error returns 500, not
   const json = await res.json();
   assertEquals(json.success, false);
   assertEquals(json.error, "فشل تحديث السؤال في قاعدة البيانات.");
+});
+
+Deno.test("Single Question Creation (POST): 1-character typo with same answer returns 409 Conflict and halts insert", async () => {
+  const existingQuestions = [
+    { id: 10, question_text: "ما هي عاصمة سوريا؟", approved_answer: "دمشق" },
+  ];
+  const mockDb = createMockSupabaseForDuplicateTests(existingQuestions);
+  const validAdminToken = await createTestJwt();
+
+  const req = new Request("https://api.test/functions/v1/admin-questions", {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${validAdminToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      category: "مشاهير وشخصيات سورية",
+      points: 200,
+      question_text: "ما هي عاصمة سوريل؟", // 1-character typo of question ID 10
+      approved_answer: "دمشق",
+    }),
+  });
+
+  const res = await handleAdminQuestions(req, {
+    env: DEFAULT_TEST_ENV,
+    authOptions: { jwks: testJwks },
+    supabaseClient: mockDb as any,
+  });
+
+  assertEquals(res.status, 409, "Must return HTTP 409 Conflict for near-duplicate question with same answer");
+  assertEquals(mockDb.insertCalled, false, "Insert must NEVER be called on near-duplicate");
+  const json = await res.json();
+  assertEquals(json.success, false);
+  assert(json.error.includes("مسبقاً في بنك الأسئلة"));
+  assert(json.error.includes("10"), "Error message should identify the conflicting question ID");
+});
+
+Deno.test("Single Question Creation (POST): Legitimate different question sharing same answer returns 201 Created and inserts", async () => {
+  const existingQuestions = [
+    { id: 10, question_text: "ما هي عاصمة سوريا؟", approved_answer: "دمشق" },
+  ];
+  const mockDb = createMockSupabaseForDuplicateTests(existingQuestions);
+  const validAdminToken = await createTestJwt();
+
+  const req = new Request("https://api.test/functions/v1/admin-questions", {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${validAdminToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      category: "جغرافيا ومعالم وآثار",
+      points: 200,
+      question_text: "أين يقع الجامع الأموي؟", // Different question legitimately sharing answer "دمشق"
+      approved_answer: "دمشق",
+    }),
+  });
+
+  const res = await handleAdminQuestions(req, {
+    env: DEFAULT_TEST_ENV,
+    authOptions: { jwks: testJwks },
+    supabaseClient: mockDb as any,
+  });
+
+  assertEquals(res.status, 201, "Different question sharing answer must succeed with 201");
+  assertEquals(mockDb.insertCalled, true, "Insert MUST be called");
+  const json = await res.json();
+  assertEquals(json.success, true);
+  assertEquals(json.message, "تمت إضافة السؤال بنجاح.");
+});
+
+Deno.test("Single Question Edit (PUT): Updating to 1-character near-duplicate of another question returns 409", async () => {
+  const existingQuestions = [
+    { id: 10, question_text: "ما هي عاصمة سوريا؟", approved_answer: "دمشق" },
+    { id: 20, question_text: "من هو مؤلف مسلسل مرايا؟", approved_answer: "ياسر العظمة" },
+  ];
+  const mockDb = createMockSupabaseForDuplicateTests(existingQuestions);
+  const validAdminToken = await createTestJwt();
+
+  // Attempting to edit question ID 20 to a 1-character typo of question ID 10 with same answer "دمشق"
+  const req = new Request("https://api.test/functions/v1/admin-questions?id=20", {
+    method: "PUT",
+    headers: {
+      "Authorization": `Bearer ${validAdminToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      category: "مشاهير وشخصيات سورية",
+      points: 200,
+      question_text: "ما هي عاصمة سوريل؟", // Typo of ID 10
+      approved_answer: "دمشق",
+    }),
+  });
+
+  const res = await handleAdminQuestions(req, {
+    env: DEFAULT_TEST_ENV,
+    authOptions: { jwks: testJwks },
+    supabaseClient: mockDb as any,
+  });
+
+  assertEquals(res.status, 409);
+  assertEquals(mockDb.updateCalled, false, "Update must NOT be called on conflict");
+  const json = await res.json();
+  assertEquals(json.success, false);
+  assert(json.error.includes("مسبقاً في بنك الأسئلة"));
+});
+
+Deno.test("Single Question Edit (PUT): Updating question without changing text succeeds without self-conflict", async () => {
+  const existingQuestions = [
+    { id: 10, question_text: "ما هي عاصمة سوريا؟", approved_answer: "دمشق" },
+  ];
+  const mockDb = createMockSupabaseForDuplicateTests(existingQuestions);
+  const validAdminToken = await createTestJwt();
+
+  // Updating question ID 10 with new points and hint, keeping identical question text and answer
+  const req = new Request("https://api.test/functions/v1/admin-questions?id=10", {
+    method: "PUT",
+    headers: {
+      "Authorization": `Bearer ${validAdminToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      category: "مشاهير وشخصيات سورية",
+      points: 600, // Changed points
+      question_text: "ما هي عاصمة سوريا؟", // Same text
+      approved_answer: "دمشق", // Same answer
+      hint: "مدينة الياسمين",
+    }),
+  });
+
+  const res = await handleAdminQuestions(req, {
+    env: DEFAULT_TEST_ENV,
+    authOptions: { jwks: testJwks },
+    supabaseClient: mockDb as any,
+  });
+
+  assertEquals(res.status, 200, "Updating existing question without conflict must succeed with 200");
+  assertEquals(mockDb.updateCalled, true);
+  assertEquals(mockDb.updatedPayload.points, 600);
+  const json = await res.json();
+  assertEquals(json.success, true);
+});
+
+Deno.test("Single Question Edit (PUT): Database read error during duplicate check fails closed with 500", async () => {
+  const mockDb = createMockSupabaseForDuplicateTests([], { failFetch: true });
+  const validAdminToken = await createTestJwt();
+
+  const req = new Request("https://api.test/functions/v1/admin-questions?id=10", {
+    method: "PUT",
+    headers: {
+      "Authorization": `Bearer ${validAdminToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      category: "مشاهير وشخصيات سورية",
+      points: 200,
+      question_text: "سؤال تجريبي لتحديث يفشل عند فحص قاعدة البيانات",
+      approved_answer: "إجابة",
+    }),
+  });
+
+  const res = await handleAdminQuestions(req, {
+    env: DEFAULT_TEST_ENV,
+    authOptions: { jwks: testJwks },
+    supabaseClient: mockDb as any,
+  });
+
+  assertEquals(res.status, 500, "Database read failure must return 500");
+  assertEquals(mockDb.updateCalled, false, "Update must never be called on DB read error");
+  const json = await res.json();
+  assertEquals(json.success, false);
+  assertEquals(json.error, "تعذر التحقق من تكرار السؤال بسبب خطأ في قاعدة البيانات.");
+});
+
+// =============================================================================
+// Standalone Near-Duplicate Detection Algorithm Unit Tests (dedup.ts)
+// =============================================================================
+
+Deno.test("dedup: Enhanced normalizeArabicText strips Tatweel, zero-width chars, and unifies Persian keyboard variants", () => {
+  // Tatweel / Kashida
+  assertEquals(normalizeArabicText("ســــؤال تــجــريــبـي"), "سؤال تجريبي");
+  assertEquals(normalizeArabicText("مـــن هـــو"), "من هو");
+
+  // Persian/Urdu variants (Kaf \u06A9 -> \u0643, Yeh \u06CC -> \u064A)
+  assertEquals(normalizeArabicText("كتاب"), normalizeArabicText("کتاب"));
+  assertEquals(normalizeArabicText("علي"), normalizeArabicText("علی"));
+
+  // Zero-width characters (replace with space to preserve word separation)
+  assertEquals(normalizeArabicText("سؤال\u200Cتجريبي"), "سؤال تجريبي");
+});
+
+Deno.test("dedup: levenshteinDistance calculates exact edit distance", () => {
+  assertEquals(levenshteinDistance("دمشق", "دمشق"), 0);
+  assertEquals(levenshteinDistance("دمشق", "دمشقي"), 1);
+  assertEquals(levenshteinDistance("سوريا", "سوريل"), 1);
+  assertEquals(levenshteinDistance("مسلسل", "مسلسلات"), 2);
+  assertEquals(levenshteinDistance("", "دمشق"), 4);
+});
+
+Deno.test("dedup: wordJaccardSimilarity calculates word overlap ratio", () => {
+  assertEquals(wordJaccardSimilarity("عاصمة سوريا الفيحاء", "عاصمة سوريا الفيحاء"), 1.0);
+  assertEquals(wordJaccardSimilarity("عاصمة سوريا", "دمشق الاموي"), 0.0);
+  assertEquals(wordJaccardSimilarity("ما هي عاصمة سوريا", "ما هي عاصمة"), 0.75);
+});
+
+Deno.test("dedup: areAnswersEquivalent matches identical, normalized, whitespace, and leading-al answers", () => {
+  // Exact and normalized
+  assertEquals(areAnswersEquivalent("دمشق", "دمشق"), true);
+  assertEquals(areAnswersEquivalent("دِمَشْقُ؟", "دمشق"), true);
+
+  // Spacing variants (e.g. "دريد لحام" vs "دريدلحام")
+  assertEquals(areAnswersEquivalent("دريد لحام", "دريدلحام"), true);
+
+  // Definite article "ال"
+  assertEquals(areAnswersEquivalent("شاورما", "الشاورما"), true);
+  assertEquals(areAnswersEquivalent("اموي", "الاموي"), true);
+
+  // 1-character typo on long answer (len >= 5)
+  assertEquals(areAnswersEquivalent("ياسر العظمة", "ياسر العظمه"), true);
+
+  // Different answers
+  assertEquals(areAnswersEquivalent("دمشق", "حلب"), false);
+  assertEquals(areAnswersEquivalent("نزار قباني", "دريد لحام"), false);
+  assertEquals(areAnswersEquivalent("", "دمشق"), false);
+  assertEquals(areAnswersEquivalent(null, "دمشق"), false);
+});
+
+Deno.test("dedup: extractQuestionCore strips interrogative prefixes", () => {
+  assertEquals(extractQuestionCore("ما هي عاصمه سوريا"), "عاصمه سوريا");
+  assertEquals(extractQuestionCore("ما اسم عاصمه سوريا"), "عاصمه سوريا");
+  assertEquals(extractQuestionCore("من هو نزار قباني"), "نزار قباني");
+  assertEquals(extractQuestionCore("اين يقع قصر العظم"), "قصر العظم");
+  assertEquals(extractQuestionCore("كم عدد محافظات سوريا"), "محافظات سوريا");
+});
+
+Deno.test("dedup: isNearDuplicateQuestion identifies 1-char difference, typos, and core matches", () => {
+  // 1-character typo with minLen >= 6
+  const r1 = isNearDuplicateQuestion("ما هي عاصمه سوريا", "ما هي عاصمه سوريل");
+  assertEquals(r1.isNear, true);
+  assert(r1.reason?.includes("حرف واحد"));
+
+  // Missing space
+  const r2 = isNearDuplicateQuestion("ما هي عاصمه سوريا", "ماهي عاصمه سوريا");
+  assertEquals(r2.isNear, true);
+
+  // 2-character difference on longer question (len >= 12)
+  const r3 = isNearDuplicateQuestion("من هو مؤلف مسلسل مرايا", "من هو مؤلف مسلسلات مرايا");
+  assertEquals(r3.isNear, true);
+
+  // Core match with different interrogative
+  const r4 = isNearDuplicateQuestion("ما هي عاصمه سوريا", "ما اسم عاصمه سوريا");
+  assertEquals(r4.isNear, true);
+  assert(r4.reason?.includes("جوهر السؤال"));
+
+  // Different questions
+  const r5 = isNearDuplicateQuestion("ما هي عاصمه سوريا", "اين يقع الجامع الاموي");
+  assertEquals(r5.isNear, false);
+});
+
+Deno.test("dedup: detectDuplicateOrNearDuplicate catches 1-character change bug when answers match", () => {
+  const existingList = [
+    { id: 10, question_text: "ما هي عاصمة سوريا؟", approved_answer: "دمشق" },
+    { id: 20, question_text: "من هو نزار قباني؟", approved_answer: "شاعر سوري" },
+  ];
+
+  // BUG REPRODUCTION: 1-character typo with same answer MUST BE REJECTED
+  const res1 = detectDuplicateOrNearDuplicate(
+    { question_text: "ما هي عاصمة سوريل؟", approved_answer: "دمشق" },
+    existingList,
+  );
+  assertEquals(res1.isDuplicate, true);
+  assertEquals(res1.matchType, "near_duplicate_same_answer");
+  assertEquals(res1.matchedQuestion?.id, 10);
+  assert(res1.reason?.includes("10"));
+
+  // Space deletion with same answer
+  const res2 = detectDuplicateOrNearDuplicate(
+    { question_text: "ماهي عاصمة سوريا؟", approved_answer: "دمشق" },
+    existingList,
+  );
+  assertEquals(res2.isDuplicate, true);
+  assertEquals(res2.matchType, "near_duplicate_same_answer");
+  assertEquals(res2.matchedQuestion?.id, 10);
+
+  // Minor wording change with same answer
+  const res3 = detectDuplicateOrNearDuplicate(
+    { question_text: "ما اسم عاصمة سوريا؟", approved_answer: "دمشق" },
+    existingList,
+  );
+  assertEquals(res3.isDuplicate, true);
+  assertEquals(res3.matchType, "near_duplicate_same_answer");
+  assertEquals(res3.matchedQuestion?.id, 10);
+});
+
+Deno.test("dedup: detectDuplicateOrNearDuplicate preserves legitimate different questions sharing the same answer", () => {
+  const existingList = [
+    { id: 10, question_text: "ما هي عاصمة سوريا؟", approved_answer: "دمشق" },
+    { id: 30, question_text: "من هو بطل مسلسل صح النوم؟", approved_answer: "دريد لحام" },
+    { id: 40, question_text: "من هو أبو تمام؟", approved_answer: "شاعر" },
+  ];
+
+  // Negative 1: Capital of Syria vs Location of Umayyad Mosque (both "دمشق")
+  const res1 = detectDuplicateOrNearDuplicate(
+    { question_text: "أين يقع الجامع الأموي؟", approved_answer: "دمشق" },
+    existingList,
+  );
+  assertEquals(res1.isDuplicate, false);
+  assertEquals(res1.matchType, "none");
+
+  // Negative 2: Oldest inhabited capital vs Capital of Syria (both "دمشق")
+  const res2 = detectDuplicateOrNearDuplicate(
+    { question_text: "ما هي أقدم عاصمة مأهولة في التاريخ؟", approved_answer: "دمشق" },
+    existingList,
+  );
+  assertEquals(res2.isDuplicate, false);
+  assertEquals(res2.matchType, "none");
+
+  // Negative 3: Actor starred in Sah Al-Nawm vs Director of Al-Hudood film (both "دريد لحام")
+  const res3 = detectDuplicateOrNearDuplicate(
+    { question_text: "من هو مخرج فيلم الحدود؟", approved_answer: "دريد لحام" },
+    existingList,
+  );
+  assertEquals(res3.isDuplicate, false);
+  assertEquals(res3.matchType, "none");
+
+  // Negative 4: Abu Tammam vs Abu Firas (both "شاعر")
+  const res4 = detectDuplicateOrNearDuplicate(
+    { question_text: "من هو أبو فراس؟", approved_answer: "شاعر" },
+    existingList,
+  );
+  assertEquals(res4.isDuplicate, false);
+  assertEquals(res4.matchType, "none");
+});
+
+Deno.test("dedup: detectDuplicateOrNearDuplicate handles short questions and prevents false positives", () => {
+  const existingList = [
+    { id: 50, question_text: "من هو سليم؟", approved_answer: "تاجر" },
+    { id: 60, question_text: "ما هو لون البحر؟", approved_answer: "أزرق" },
+  ];
+
+  // Short distinct questions: "من هو سليم؟" vs "من هو نديم؟" sharing answer "تاجر"
+  const res1 = detectDuplicateOrNearDuplicate(
+    { question_text: "من هو نديم؟", approved_answer: "تاجر" },
+    existingList,
+  );
+  assertEquals(res1.isDuplicate, false, "Must not falsely flag 2-char name difference on short question");
+
+  // "ما هو لون السماء؟" vs "ما هو لون البحر؟" sharing answer "أزرق"
+  const res2 = detectDuplicateOrNearDuplicate(
+    { question_text: "ما هو لون السماء؟", approved_answer: "أزرق" },
+    existingList,
+  );
+  assertEquals(res2.isDuplicate, false, "Must not falsely flag color of sky vs sea");
+});
+
+Deno.test("dedup: detectDuplicateOrNearDuplicate honors excludeId for update without self-conflict", () => {
+  const existingList = [
+    { id: 10, question_text: "ما هي عاصمة سوريا؟", approved_answer: "دمشق" },
+    { id: 20, question_text: "من هو نزار قباني؟", approved_answer: "شاعر سوري" },
+  ];
+
+  // Updating question 10 without changing question text or answer
+  const res1 = detectDuplicateOrNearDuplicate(
+    { id: 10, question_text: "ما هي عاصمة سوريا؟", approved_answer: "دمشق" },
+    existingList,
+    { excludeId: 10 },
+  );
+  assertEquals(res1.isDuplicate, false, "Must exclude self ID from conflict check");
+
+  // Updating question 10 to near-duplicate of question 20 with same answer
+  const res2 = detectDuplicateOrNearDuplicate(
+    { id: 10, question_text: "من هو نزار قبانى؟", approved_answer: "شاعر سوري" },
+    existingList,
+    { excludeId: 10 },
+  );
+  assertEquals(res2.isDuplicate, true);
+  assertEquals(res2.matchedQuestion?.id, 20);
+});
+
+// =============================================================================
+// Pagination & PostgREST Limit Tests (Phase 2A Result Limit Bug Fix)
+// =============================================================================
+
+Deno.test("fetchAllQuestionsForDuplicateCheck: Fetches all questions sequentially across pages without duplicates or omissions", async () => {
+  const dataset = [
+    { id: 1, question_text: "سؤال 1", approved_answer: "جواب 1" },
+    { id: 2, question_text: "سؤال 2", approved_answer: "جواب 2" },
+    { id: 3, question_text: "سؤال 3", approved_answer: "جواب 3" },
+    { id: 4, question_text: "سؤال 4", approved_answer: "جواب 4" },
+    { id: 5, question_text: "سؤال 5", approved_answer: "جواب 5" },
+  ];
+  const mockDb = createMockSupabaseForDuplicateTests(dataset);
+
+  // Fetch with pageSize = 2 (should take 3 pages: [0-1], [2-3], [4-5])
+  const result = await fetchAllQuestionsForDuplicateCheck(mockDb, { pageSize: 2 });
+
+  assertEquals(result.error, null);
+  assert(result.data !== null);
+  assertEquals(result.data.length, 5, "Must retrieve exactly all 5 questions");
+  assertEquals(result.data.map((q) => q.id), [1, 2, 3, 4, 5], "Must preserve ordered sequence");
+  assertEquals(mockDb.selectCallCount, 3, "Must make exactly 3 page queries");
+  assertEquals(mockDb.queriedRanges, [
+    { from: 0, to: 1 },
+    { from: 2, to: 3 },
+    { from: 4, to: 5 },
+  ]);
+});
+
+Deno.test("fetchAllQuestionsForDuplicateCheck: Boundary test when total questions is exact multiple of pageSize", async () => {
+  const dataset = [
+    { id: 1, question_text: "سؤال 1", approved_answer: "جواب 1" },
+    { id: 2, question_text: "سؤال 2", approved_answer: "جواب 2" },
+    { id: 3, question_text: "سؤال 3", approved_answer: "جواب 3" },
+    { id: 4, question_text: "سؤال 4", approved_answer: "جواب 4" },
+  ];
+  const mockDb = createMockSupabaseForDuplicateTests(dataset);
+
+  // Fetch with pageSize = 2 (page 1: [0-1] len 2, page 2: [2-3] len 2, page 3: [4-5] len 0 -> terminates)
+  const result = await fetchAllQuestionsForDuplicateCheck(mockDb, { pageSize: 2 });
+
+  assertEquals(result.error, null);
+  assert(result.data !== null);
+  assertEquals(result.data.length, 4, "Must retrieve exactly all 4 questions without duplicating or dropping");
+  assertEquals(result.data.map((q) => q.id), [1, 2, 3, 4], "Must match exact IDs");
+  assertEquals(mockDb.selectCallCount, 3, "Must terminate gracefully on empty trailing page");
+});
+
+Deno.test("fetchAllQuestionsForDuplicateCheck: Correctly excludes excludeId across pages", async () => {
+  const dataset = [
+    { id: 10, question_text: "سؤال 10", approved_answer: "جواب 10" },
+    { id: 20, question_text: "سؤال 20", approved_answer: "جواب 20" },
+    { id: 30, question_text: "سؤال 30", approved_answer: "جواب 30" },
+  ];
+  const mockDb = createMockSupabaseForDuplicateTests(dataset);
+
+  // Exclude question 20
+  const result = await fetchAllQuestionsForDuplicateCheck(mockDb, { excludeId: 20, pageSize: 2 });
+
+  assertEquals(result.error, null);
+  assert(result.data !== null);
+  assertEquals(result.data.length, 2);
+  assertEquals(result.data.map((q) => q.id), [10, 30], "Must exclude id 20 from retrieved list");
+});
+
+Deno.test("fetchAllQuestionsForDuplicateCheck: Fails closed on any page error", async () => {
+  const dataset = [
+    { id: 1, question_text: "سؤال 1", approved_answer: "جواب 1" },
+    { id: 2, question_text: "سؤال 2", approved_answer: "جواب 2" },
+    { id: 3, question_text: "سؤال 3", approved_answer: "جواب 3" },
+  ];
+  // Fail on page index 1 (second page)
+  const mockDb = createMockSupabaseForDuplicateTests(dataset, { failFetchOnPage: 1 });
+
+  const result = await fetchAllQuestionsForDuplicateCheck(mockDb, { pageSize: 2 });
+
+  assertEquals(result.data, null, "Must not return partial data on page failure");
+  assert(result.error !== null, "Must return error on page failure");
+  assertEquals(result.error.message, "Simulated DB read error");
+});
+
+Deno.test("Pagination & POST: Exact duplicate question is caught even on a later page (409 Conflict)", async () => {
+  const existingQuestions = [
+    { id: 1, question_text: "ما هي عاصمة الأردن؟", approved_answer: "عمان" },
+    { id: 2, question_text: "ما هي عاصمة العراق؟", approved_answer: "بغداد" },
+    { id: 3, question_text: "ما هي عاصمة سوريا؟", approved_answer: "دمشق" },
+  ];
+  // With dedupPageSize: 2, question 3 is on page 2
+  const mockDb = createMockSupabaseForDuplicateTests(existingQuestions);
+  const validAdminToken = await createTestJwt();
+
+  const req = new Request("https://api.test/functions/v1/admin-questions", {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${validAdminToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      category: "مشاهير وشخصيات سورية",
+      points: 200,
+      question_text: "ما هي عاصمة سوريا؟", // Exact duplicate of question on page 2
+      approved_answer: "دمشق",
+    }),
+  });
+
+  const res = await handleAdminQuestions(req, {
+    env: DEFAULT_TEST_ENV,
+    authOptions: { jwks: testJwks },
+    supabaseClient: mockDb as any,
+    dedupPageSize: 2,
+  });
+
+  assertEquals(res.status, 409, "Exact duplicate on page 2 must return 409 Conflict");
+  assertEquals(mockDb.insertCalled, false, "Insert must NOT be called on duplicate");
+  const json = await res.json();
+  assertEquals(json.success, false);
+  assertEquals(json.details?.matchType, "exact_question");
+  assertEquals(json.details?.matchedQuestion?.id, 3);
+});
+
+Deno.test("Pagination & POST: Near-duplicate with 1-character difference placed after first page is detected (409 Conflict)", async () => {
+  const existingQuestions = [
+    { id: 10, question_text: "من هو مؤلف رواية مدن الملح؟", approved_answer: "عبد الرحمن منيف" },
+    { id: 20, question_text: "أين يقع الجامع الأموي؟", approved_answer: "دمشق" },
+    // Placed on page 2 (after page 1 with pageSize: 2):
+    { id: 30, question_text: "ما هي عاصمة سوريا؟", approved_answer: "دمشق" },
+  ];
+  const mockDb = createMockSupabaseForDuplicateTests(existingQuestions);
+  const validAdminToken = await createTestJwt();
+
+  // Candidate with 1-character typo: "سوريل" instead of "سوريا" with matching answer "دمشق"
+  const req = new Request("https://api.test/functions/v1/admin-questions", {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${validAdminToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      category: "مشاهير وشخصيات سورية",
+      points: 200,
+      question_text: "ما هي عاصمة سوريل؟",
+      approved_answer: "دمشق",
+    }),
+  });
+
+  const res = await handleAdminQuestions(req, {
+    env: DEFAULT_TEST_ENV,
+    authOptions: { jwks: testJwks },
+    supabaseClient: mockDb as any,
+    dedupPageSize: 2,
+  });
+
+  assertEquals(res.status, 409, "Near-duplicate on page 2 must return 409 Conflict");
+  assertEquals(mockDb.insertCalled, false, "Insert must NOT be called on near-duplicate");
+  const json = await res.json();
+  assertEquals(json.success, false);
+  assertEquals(json.details?.matchType, "near_duplicate_same_answer");
+  assertEquals(json.details?.matchedQuestion?.id, 30);
+  assert(json.error.includes("حرف واحد") || json.error.includes("مكرر"));
+});
+
+Deno.test("Pagination & POST: Legitimate different question sharing answer across pages is accepted (201 Created)", async () => {
+  const existingQuestions = [
+    { id: 10, question_text: "أين يقع قصر العظم؟", approved_answer: "دمشق" },
+    { id: 20, question_text: "أين يقع سوق الحميدية؟", approved_answer: "دمشق" },
+    // Placed on page 2:
+    { id: 30, question_text: "ما هي عاصمة سوريا؟", approved_answer: "دمشق" },
+  ];
+  const mockDb = createMockSupabaseForDuplicateTests(existingQuestions);
+  const validAdminToken = await createTestJwt();
+
+  // Distinct question that also happens to have answer "دمشق":
+  const req = new Request("https://api.test/functions/v1/admin-questions", {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${validAdminToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      category: "مشاهير وشخصيات سورية",
+      points: 200,
+      question_text: "ما هي أقدم عاصمة مأهولة في التاريخ؟",
+      approved_answer: "دمشق",
+    }),
+  });
+
+  const res = await handleAdminQuestions(req, {
+    env: DEFAULT_TEST_ENV,
+    authOptions: { jwks: testJwks },
+    supabaseClient: mockDb as any,
+    dedupPageSize: 2,
+  });
+
+  assertEquals(res.status, 201, "Distinct question sharing answer must be accepted with 201 Created");
+  assertEquals(mockDb.insertCalled, true, "Insert must be called for non-duplicate");
+  const json = await res.json();
+  assertEquals(json.success, true);
+});
+
+Deno.test("Pagination & POST: Database failure on second page fails closed with 500 and halts insert", async () => {
+  const existingQuestions = [
+    { id: 1, question_text: "سؤال 1", approved_answer: "جواب 1" },
+    { id: 2, question_text: "سؤال 2", approved_answer: "جواب 2" },
+    { id: 3, question_text: "سؤال 3", approved_answer: "جواب 3" },
+  ];
+  // Page 0 succeeds (2 items), Page 1 fails
+  const mockDb = createMockSupabaseForDuplicateTests(existingQuestions, { failFetchOnPage: 1 });
+  const validAdminToken = await createTestJwt();
+
+  const req = new Request("https://api.test/functions/v1/admin-questions", {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${validAdminToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      category: "مشاهير وشخصيات سورية",
+      points: 200,
+      question_text: "سؤال جديد",
+      approved_answer: "إجابة جديدة",
+    }),
+  });
+
+  const res = await handleAdminQuestions(req, {
+    env: DEFAULT_TEST_ENV,
+    authOptions: { jwks: testJwks },
+    supabaseClient: mockDb as any,
+    dedupPageSize: 2,
+  });
+
+  assertEquals(res.status, 500, "Failure on page 2 must return 500");
+  assertEquals(mockDb.insertCalled, false, "Insert must NEVER be called when page read fails");
+  const json = await res.json();
+  assertEquals(json.success, false);
+  assertEquals(json.error, "تعذر التحقق من تكرار السؤال بسبب خطأ في قاعدة البيانات.");
+});
+
+Deno.test("Pagination & PUT: Updating question without changing text succeeds without self-conflict across pages", async () => {
+  const existingQuestions = [
+    { id: 10, question_text: "سؤال 10", approved_answer: "جواب 10" },
+    { id: 20, question_text: "سؤال 20", approved_answer: "جواب 20" },
+    // Target question is on page 2:
+    { id: 30, question_text: "ما هي عاصمة سوريا؟", approved_answer: "دمشق" },
+  ];
+  const mockDb = createMockSupabaseForDuplicateTests(existingQuestions);
+  const validAdminToken = await createTestJwt();
+
+  const req = new Request("https://api.test/functions/v1/admin-questions?id=30", {
+    method: "PUT",
+    headers: {
+      "Authorization": `Bearer ${validAdminToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      category: "مشاهير وشخصيات سورية",
+      points: 400, // Update points
+      question_text: "ما هي عاصمة سوريا؟", // Same text
+      approved_answer: "دمشق",
+      hint: "مدينة الياسمين",
+    }),
+  });
+
+  const res = await handleAdminQuestions(req, {
+    env: DEFAULT_TEST_ENV,
+    authOptions: { jwks: testJwks },
+    supabaseClient: mockDb as any,
+    dedupPageSize: 2,
+  });
+
+  assertEquals(res.status, 200, "Self update across pages must succeed with 200");
+  assertEquals(mockDb.updateCalled, true, "Update must be executed");
+  assertEquals(mockDb.updatedPayload.points, 400);
+  const json = await res.json();
+  assertEquals(json.success, true);
+});
+
+Deno.test("Pagination & PUT: Conflict is detected when conflicting question is on a subsequent page (409 Conflict)", async () => {
+  const existingQuestions = [
+    // Question being updated is ID 10 on page 1:
+    { id: 10, question_text: "ما هي عاصمة فرنسا؟", approved_answer: "باريس" },
+    { id: 20, question_text: "ما هي عاصمة إيطاليا؟", approved_answer: "روما" },
+    // Conflicting target question is on page 2:
+    { id: 30, question_text: "من هو الشاعر السوري نزار قباني؟", approved_answer: "شاعر سوري" },
+  ];
+  const mockDb = createMockSupabaseForDuplicateTests(existingQuestions);
+  const validAdminToken = await createTestJwt();
+
+  // Try to update question 10 to a near-duplicate of question 30 on page 2
+  const req = new Request("https://api.test/functions/v1/admin-questions?id=10", {
+    method: "PUT",
+    headers: {
+      "Authorization": `Bearer ${validAdminToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      category: "مشاهير وشخصيات سورية",
+      points: 200,
+      question_text: "من هو الشاعر السوري نزار قبانى؟", // 1-char difference
+      approved_answer: "شاعر سوري",
+    }),
+  });
+
+  const res = await handleAdminQuestions(req, {
+    env: DEFAULT_TEST_ENV,
+    authOptions: { jwks: testJwks },
+    supabaseClient: mockDb as any,
+    dedupPageSize: 2,
+  });
+
+  assertEquals(res.status, 409, "PUT conflict on page 2 must return 409 Conflict");
+  assertEquals(mockDb.updateCalled, false, "Update must NOT be executed on conflict");
+  const json = await res.json();
+  assertEquals(json.success, false);
+  assertEquals(json.details?.matchedQuestion?.id, 30);
+});
+
+Deno.test("Pagination & PUT: Database failure on second page fails closed with 500 and halts update", async () => {
+  const existingQuestions = [
+    { id: 10, question_text: "سؤال 10", approved_answer: "جواب 10" },
+    { id: 20, question_text: "سؤال 20", approved_answer: "جواب 20" },
+    { id: 30, question_text: "سؤال 30", approved_answer: "جواب 30" },
+  ];
+  // Page 0 succeeds (2 items), Page 1 fails
+  const mockDb = createMockSupabaseForDuplicateTests(existingQuestions, { failFetchOnPage: 1 });
+  const validAdminToken = await createTestJwt();
+
+  const req = new Request("https://api.test/functions/v1/admin-questions?id=10", {
+    method: "PUT",
+    headers: {
+      "Authorization": `Bearer ${validAdminToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      category: "مشاهير وشخصيات سورية",
+      points: 200,
+      question_text: "تعديل سؤال",
+      approved_answer: "إجابة",
+    }),
+  });
+
+  const res = await handleAdminQuestions(req, {
+    env: DEFAULT_TEST_ENV,
+    authOptions: { jwks: testJwks },
+    supabaseClient: mockDb as any,
+    dedupPageSize: 2,
+  });
+
+  assertEquals(res.status, 500, "Failure on page 2 during PUT must return 500");
+  assertEquals(mockDb.updateCalled, false, "Update must NEVER be called when page read fails");
+  const json = await res.json();
+  assertEquals(json.success, false);
+  assertEquals(json.error, "تعذر التحقق من تكرار السؤال بسبب خطأ في قاعدة البيانات.");
+});
+
+// =============================================================================
+// Phase 2B: Bulk Import (CSV) Near-Duplicate & Pagination Tests
+// =============================================================================
+
+Deno.test("Phase 2B Bulk Import: Import of valid unique questions succeeds with 201 Created and inserts", async () => {
+  const existingQuestions = [
+    { id: 1, question_text: "ما هي عاصمة مصر؟", approved_answer: "القاهرة" },
+  ];
+  const mockDb = createMockSupabaseForDuplicateTests(existingQuestions);
+  const validAdminToken = await createTestJwt();
+
+  const req = new Request("https://api.test/functions/v1/admin-questions?action=import", {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${validAdminToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      questions: [
+        {
+          category: "مشاهير وشخصيات سورية",
+          points: 200,
+          question_text: "ما هي عاصمة سوريا؟",
+          approved_answer: "دمشق",
+        },
+        {
+          category: "مشاهير وشخصيات سورية",
+          points: 400,
+          question_text: "من هو نزار قباني؟",
+          approved_answer: "شاعر سوري",
+        },
+      ],
+    }),
+  });
+
+  const res = await handleAdminQuestions(req, {
+    env: DEFAULT_TEST_ENV,
+    authOptions: { jwks: testJwks },
+    supabaseClient: mockDb as any,
+  });
+
+  assertEquals(res.status, 201);
+  assertEquals(mockDb.insertCalled, true);
+  assertEquals(mockDb.insertedPayload.length, 2);
+  const json = await res.json();
+  assertEquals(json.success, true);
+  assertEquals(json.importedCount, 2);
+  assertEquals(json.questions.length, 2);
+});
+
+Deno.test("Phase 2B Bulk Import: Rejection of exact duplicate of a question in the database with 409", async () => {
+  const existingQuestions = [
+    { id: 45, question_text: "ما هي عاصمة سوريا؟", approved_answer: "دمشق" },
+  ];
+  const mockDb = createMockSupabaseForDuplicateTests(existingQuestions);
+  const validAdminToken = await createTestJwt();
+
+  const req = new Request("https://api.test/functions/v1/admin-questions?action=import", {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${validAdminToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      questions: [
+        {
+          rowNumber: 2,
+          category: "مشاهير وشخصيات سورية",
+          points: 200,
+          question_text: "ما هي عاصمة سوريا؟", // Exact duplicate of DB question 45
+          approved_answer: "دمشق",
+        },
+      ],
+    }),
+  });
+
+  const res = await handleAdminQuestions(req, {
+    env: DEFAULT_TEST_ENV,
+    authOptions: { jwks: testJwks },
+    supabaseClient: mockDb as any,
+  });
+
+  assertEquals(res.status, 409, "Exact DB duplicate in batch must return 409 Conflict");
+  assertEquals(mockDb.insertCalled, false, "Insert must strictly not be called");
+  const json = await res.json();
+  assertEquals(json.success, false);
+  assertEquals(json.details.length, 1);
+  assertEquals(json.details[0].rowNumber, 2);
+  assertEquals(json.details[0].matchType, "exact_question");
+  assertEquals(json.details[0].matchedQuestion?.id, 45);
+  assert(json.details[0].error.includes("45"));
+});
+
+Deno.test("Phase 2B Bulk Import: Rejection of near-duplicate (1-char diff) of a DB question with equivalent answer with 409", async () => {
+  const existingQuestions = [
+    { id: 77, question_text: "ما هي عاصمة سوريا؟", approved_answer: "دمشق" },
+  ];
+  const mockDb = createMockSupabaseForDuplicateTests(existingQuestions);
+  const validAdminToken = await createTestJwt();
+
+  // 1-character typo: "سوريل" instead of "سوريا" with matching answer "دمشق"
+  const req = new Request("https://api.test/functions/v1/admin-questions?action=import", {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${validAdminToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      questions: [
+        {
+          rowNumber: 5,
+          category: "مشاهير وشخصيات سورية",
+          points: 200,
+          question_text: "ما هي عاصمة سوريل؟",
+          approved_answer: "دمشق",
+        },
+      ],
+    }),
+  });
+
+  const res = await handleAdminQuestions(req, {
+    env: DEFAULT_TEST_ENV,
+    authOptions: { jwks: testJwks },
+    supabaseClient: mockDb as any,
+  });
+
+  assertEquals(res.status, 409, "Near-duplicate of DB question must return 409 Conflict");
+  assertEquals(mockDb.insertCalled, false, "Insert must strictly not be called");
+  const json = await res.json();
+  assertEquals(json.success, false);
+  assertEquals(json.details.length, 1);
+  assertEquals(json.details[0].rowNumber, 5);
+  assertEquals(json.details[0].matchType, "near_duplicate_same_answer");
+  assertEquals(json.details[0].matchedQuestion?.id, 77);
+  assert(json.details[0].error.includes("77"));
+  assert(json.details[0].error.includes("حرف واحد") || json.details[0].error.includes("شديد الشبه"));
+});
+
+Deno.test("Phase 2B Bulk Import: Allowing legitimate different questions sharing the same answer", async () => {
+  const existingQuestions = [
+    { id: 10, question_text: "أين يقع الجامع الأموي؟", approved_answer: "دمشق" },
+  ];
+  const mockDb = createMockSupabaseForDuplicateTests(existingQuestions);
+  const validAdminToken = await createTestJwt();
+
+  const req = new Request("https://api.test/functions/v1/admin-questions?action=import", {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${validAdminToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      questions: [
+        {
+          rowNumber: 1,
+          category: "مشاهير وشخصيات سورية",
+          points: 200,
+          question_text: "ما هي عاصمة سوريا؟", // Different question sharing answer "دمشق"
+          approved_answer: "دمشق",
+        },
+        {
+          rowNumber: 2,
+          category: "مشاهير وشخصيات سورية",
+          points: 400,
+          question_text: "ما هي أقدم عاصمة مأهولة في التاريخ؟", // Another different question sharing answer "دمشق"
+          approved_answer: "دمشق",
+        },
+      ],
+    }),
+  });
+
+  const res = await handleAdminQuestions(req, {
+    env: DEFAULT_TEST_ENV,
+    authOptions: { jwks: testJwks },
+    supabaseClient: mockDb as any,
+  });
+
+  assertEquals(res.status, 201, "Distinct questions sharing answer must be accepted with 201 Created");
+  assertEquals(mockDb.insertCalled, true);
+  assertEquals(mockDb.insertedPayload.length, 2);
+  const json = await res.json();
+  assertEquals(json.success, true);
+});
+
+Deno.test("Phase 2B Bulk Import: Intra-batch near-duplicate (1-char diff) with same answer returns 400 with row numbers and original text", async () => {
+  const mockDb = createMockSupabaseForDuplicateTests([]);
+  const validAdminToken = await createTestJwt();
+
+  const req = new Request("https://api.test/functions/v1/admin-questions?action=import", {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${validAdminToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      questions: [
+        {
+          rowNumber: 2,
+          category: "مشاهير وشخصيات سورية",
+          points: 200,
+          question_text: "من هو مؤلف مسلسل مرايا؟",
+          approved_answer: "ياسر العظمة",
+        },
+        {
+          rowNumber: 7,
+          category: "مشاهير وشخصيات سورية",
+          points: 400,
+          question_text: "من هو مؤلف مسلسل مرايل؟", // 1-char typo of row 2 with same answer!
+          approved_answer: "ياسر العظمة",
+        },
+      ],
+    }),
+  });
+
+  const res = await handleAdminQuestions(req, {
+    env: DEFAULT_TEST_ENV,
+    authOptions: { jwks: testJwks },
+    supabaseClient: mockDb as any,
+  });
+
+  assertEquals(res.status, 400, "Intra-batch near-duplicate must return 400 Bad Request");
+  assertEquals(mockDb.insertCalled, false, "Insert must strictly not be called");
+  const json = await res.json();
+  assertEquals(json.success, false);
+  assertEquals(json.details.length, 1);
+  assertEquals(json.details[0].rowNumber, 7, "Must report the conflicting row 7");
+  assertEquals(json.details[0].firstRow, 2, "Must report the original row 2");
+  assertEquals(json.details[0].matchType, "near_duplicate_same_answer");
+  assert(json.details[0].error.includes("2"));
+  assert(json.details[0].error.includes("من هو مؤلف مسلسل مرايا"));
+});
+
+Deno.test("Phase 2B Bulk Import: Conflicting question located in a later page of DB results is detected (409 Conflict)", async () => {
+  const existingQuestions = [
+    { id: 10, question_text: "سؤال صفحة 1 أول", approved_answer: "جواب 1" },
+    { id: 20, question_text: "سؤال صفحة 1 ثان", approved_answer: "جواب 2" },
+    // On page 2 (with dedupPageSize: 2):
+    { id: 30, question_text: "ما هي عاصمة سوريا؟", approved_answer: "دمشق" },
+  ];
+  const mockDb = createMockSupabaseForDuplicateTests(existingQuestions);
+  const validAdminToken = await createTestJwt();
+
+  // Candidate with 1-character difference of question 30 on page 2:
+  const req = new Request("https://api.test/functions/v1/admin-questions?action=import", {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${validAdminToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      questions: [
+        {
+          rowNumber: 1,
+          category: "مشاهير وشخصيات سورية",
+          points: 200,
+          question_text: "ما هي عاصمة سوريل؟",
+          approved_answer: "دمشق",
+        },
+      ],
+    }),
+  });
+
+  const res = await handleAdminQuestions(req, {
+    env: DEFAULT_TEST_ENV,
+    authOptions: { jwks: testJwks },
+    supabaseClient: mockDb as any,
+    dedupPageSize: 2,
+  });
+
+  assertEquals(res.status, 409, "Near-duplicate of question on DB page 2 must return 409 Conflict");
+  assertEquals(mockDb.insertCalled, false, "Insert must strictly not be called");
+  const json = await res.json();
+  assertEquals(json.success, false);
+  assertEquals(json.details.length, 1);
+  assertEquals(json.details[0].matchedQuestion?.id, 30);
+});
+
+Deno.test("Phase 2B Bulk Import: Database read failure during pre-check halts import before insertion (500)", async () => {
+  const existingQuestions = [
+    { id: 1, question_text: "سؤال 1", approved_answer: "جواب 1" },
+    { id: 2, question_text: "سؤال 2", approved_answer: "جواب 2" },
+    { id: 3, question_text: "سؤال 3", approved_answer: "جواب 3" },
+  ];
+  // Page 0 succeeds (2 items), Page 1 fails
+  const mockDb = createMockSupabaseForDuplicateTests(existingQuestions, { failFetchOnPage: 1 });
+  const validAdminToken = await createTestJwt();
+
+  const req = new Request("https://api.test/functions/v1/admin-questions?action=import", {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${validAdminToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      questions: [
+        {
+          category: "مشاهير وشخصيات سورية",
+          points: 200,
+          question_text: "سؤال جديد تماماً",
+          approved_answer: "إجابة جديدة",
+        },
+      ],
+    }),
+  });
+
+  const res = await handleAdminQuestions(req, {
+    env: DEFAULT_TEST_ENV,
+    authOptions: { jwks: testJwks },
+    supabaseClient: mockDb as any,
+    dedupPageSize: 2,
+  });
+
+  assertEquals(res.status, 500, "Page failure must return 500");
+  assertEquals(mockDb.insertCalled, false, "Insert must strictly not be called on DB failure");
+  const json = await res.json();
+  assertEquals(json.success, false);
+  assertEquals(json.error, "تعذر التحقق من تكرار الأسئلة بسبب خطأ في قاعدة البيانات.");
+});
+
+Deno.test("Phase 2B Bulk Import: Preserves batch size limit (rejects > 200 items with 400)", async () => {
+  const mockDb = createMockSupabaseForDuplicateTests([]);
+  const validAdminToken = await createTestJwt();
+
+  const oversizedQuestions = Array.from({ length: 201 }, (_, i) => ({
+    category: "مشاهير وشخصيات سورية",
+    points: 200,
+    question_text: `سؤال فريد رقم ${i}`,
+    approved_answer: `إجابة ${i}`,
+  }));
+
+  const req = new Request("https://api.test/functions/v1/admin-questions?action=import", {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${validAdminToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ questions: oversizedQuestions }),
+  });
+
+  const res = await handleAdminQuestions(req, {
+    env: DEFAULT_TEST_ENV,
+    authOptions: { jwks: testJwks },
+    supabaseClient: mockDb as any,
+  });
+
+  assertEquals(res.status, 400, "Oversized batch must return 400 Bad Request");
+  assertEquals(mockDb.insertCalled, false);
+  const json = await res.json();
+  assertEquals(json.success, false);
+  assert(json.error.includes("200"));
 });
 
 

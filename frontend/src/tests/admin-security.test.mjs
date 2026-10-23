@@ -15,7 +15,13 @@ import {
 } from '../../../supabase/functions/admin-questions/cors.ts';
 import {
   normalizeArabicText,
-  isUniqueViolation
+  isUniqueViolation,
+  levenshteinDistance,
+  wordJaccardSimilarity,
+  areAnswersEquivalent,
+  extractQuestionCore,
+  isNearDuplicateQuestion,
+  detectDuplicateOrNearDuplicate
 } from '../../../supabase/functions/admin-questions/dedup.ts';
 
 // =============================================================================
@@ -1221,6 +1227,212 @@ test('Bulk Import: validateCSVRows correctly identifies duplicates against exist
   assert.equal(res.invalidRows.length, 1);
   assert.equal(res.dbDuplicates, 1);
   assert.ok(res.invalidRows[0].errors[0].includes('المعرف: 42'));
+});
+
+// =============================================================================
+// Standalone Near-Duplicate Detection Algorithm Unit Tests (dedup.ts)
+// =============================================================================
+
+test('dedup: Enhanced normalizeArabicText strips Tatweel, zero-width chars, and unifies Persian keyboard variants', () => {
+  // Tatweel / Kashida
+  assert.equal(normalizeArabicText('ســــؤال تــجــريــبـي'), 'سؤال تجريبي');
+  assert.equal(normalizeArabicText('مـــن هـــو'), 'من هو');
+
+  // Persian/Urdu variants (Kaf \u06A9 -> \u0643, Yeh \u06CC -> \u064A)
+  assert.equal(normalizeArabicText('كتاب'), normalizeArabicText('کتاب'));
+  assert.equal(normalizeArabicText('علي'), normalizeArabicText('علی'));
+
+  // Zero-width characters
+  assert.equal(normalizeArabicText('سؤال\u200Cتجريبي'), 'سؤال تجريبي');
+});
+
+test('dedup: levenshteinDistance calculates exact edit distance', () => {
+  assert.equal(levenshteinDistance('دمشق', 'دمشق'), 0);
+  assert.equal(levenshteinDistance('دمشق', 'دمشقي'), 1);
+  assert.equal(levenshteinDistance('سوريا', 'سوريل'), 1);
+  assert.equal(levenshteinDistance('مسلسل', 'مسلسلات'), 2);
+  assert.equal(levenshteinDistance('', 'دمشق'), 4);
+});
+
+test('dedup: wordJaccardSimilarity calculates word overlap ratio', () => {
+  assert.equal(wordJaccardSimilarity('عاصمة سوريا الفيحاء', 'عاصمة سوريا الفيحاء'), 1.0);
+  assert.equal(wordJaccardSimilarity('عاصمة سوريا', 'دمشق الاموي'), 0.0);
+  // 3 words in common out of 4 total words -> 3/4 = 0.75
+  assert.equal(wordJaccardSimilarity('ما هي عاصمة سوريا', 'ما هي عاصمة'), 0.75);
+});
+
+test('dedup: areAnswersEquivalent matches identical, normalized, whitespace, and leading-al answers', () => {
+  // Exact and normalized
+  assert.equal(areAnswersEquivalent('دمشق', 'دمشق'), true);
+  assert.equal(areAnswersEquivalent('دِمَشْقُ؟', 'دمشق'), true);
+
+  // Spacing variants (e.g. "دريد لحام" vs "دريدلحام")
+  assert.equal(areAnswersEquivalent('دريد لحام', 'دريدلحام'), true);
+
+  // Definite article "ال"
+  assert.equal(areAnswersEquivalent('شاورما', 'الشاورما'), true);
+  assert.equal(areAnswersEquivalent('اموي', 'الاموي'), true);
+
+  // 1-character typo on long answer (len >= 5)
+  assert.equal(areAnswersEquivalent('ياسر العظمة', 'ياسر العظمه'), true);
+
+  // Different answers
+  assert.equal(areAnswersEquivalent('دمشق', 'حلب'), false);
+  assert.equal(areAnswersEquivalent('نزار قباني', 'دريد لحام'), false);
+  assert.equal(areAnswersEquivalent('', 'دمشق'), false);
+  assert.equal(areAnswersEquivalent(null, 'دمشق'), false);
+});
+
+test('dedup: extractQuestionCore strips interrogative prefixes', () => {
+  assert.equal(extractQuestionCore('ما هي عاصمه سوريا'), 'عاصمه سوريا');
+  assert.equal(extractQuestionCore('ما اسم عاصمه سوريا'), 'عاصمه سوريا');
+  assert.equal(extractQuestionCore('من هو نزار قباني'), 'نزار قباني');
+  assert.equal(extractQuestionCore('اين يقع قصر العظم'), 'قصر العظم');
+  assert.equal(extractQuestionCore('كم عدد محافظات سوريا'), 'محافظات سوريا');
+});
+
+test('dedup: isNearDuplicateQuestion identifies 1-char difference, typos, and core matches', () => {
+  // 1-character typo with minLen >= 6
+  const r1 = isNearDuplicateQuestion('ما هي عاصمه سوريا', 'ما هي عاصمه سوريل');
+  assert.equal(r1.isNear, true);
+  assert.ok(r1.reason.includes('حرف واحد'));
+
+  // Missing space
+  const r2 = isNearDuplicateQuestion('ما هي عاصمه سوريا', 'ماهي عاصمه سوريا');
+  assert.equal(r2.isNear, true);
+
+  // 2-character difference on longer question (len >= 12)
+  const r3 = isNearDuplicateQuestion('من هو مؤلف مسلسل مرايا', 'من هو مؤلف مسلسلات مرايا');
+  assert.equal(r3.isNear, true);
+
+  // Core match with different interrogative
+  const r4 = isNearDuplicateQuestion('ما هي عاصمه سوريا', 'ما اسم عاصمه سوريا');
+  assert.equal(r4.isNear, true);
+  assert.ok(r4.reason.includes('جوهر السؤال'));
+
+  // Different questions
+  const r5 = isNearDuplicateQuestion('ما هي عاصمه سوريا', 'اين يقع الجامع الاموي');
+  assert.equal(r5.isNear, false);
+});
+
+test('dedup: detectDuplicateOrNearDuplicate catches 1-character change bug when answers match', () => {
+  const existingList = [
+    { id: 10, question_text: 'ما هي عاصمة سوريا؟', approved_answer: 'دمشق' },
+    { id: 20, question_text: 'من هو نزار قباني؟', approved_answer: 'شاعر سوري' }
+  ];
+
+  // BUG REPRODUCTION: 1-character typo with same answer MUST BE REJECTED
+  const res1 = detectDuplicateOrNearDuplicate(
+    { question_text: 'ما هي عاصمة سوريل؟', approved_answer: 'دمشق' },
+    existingList
+  );
+  assert.equal(res1.isDuplicate, true);
+  assert.equal(res1.matchType, 'near_duplicate_same_answer');
+  assert.equal(res1.matchedQuestion.id, 10);
+  assert.ok(res1.reason.includes('10'));
+
+  // Space deletion with same answer
+  const res2 = detectDuplicateOrNearDuplicate(
+    { question_text: 'ماهي عاصمة سوريا؟', approved_answer: 'دمشق' },
+    existingList
+  );
+  assert.equal(res2.isDuplicate, true);
+  assert.equal(res2.matchType, 'near_duplicate_same_answer');
+  assert.equal(res2.matchedQuestion.id, 10);
+
+  // Minor wording change with same answer
+  const res3 = detectDuplicateOrNearDuplicate(
+    { question_text: 'ما اسم عاصمة سوريا؟', approved_answer: 'دمشق' },
+    existingList
+  );
+  assert.equal(res3.isDuplicate, true);
+  assert.equal(res3.matchType, 'near_duplicate_same_answer');
+  assert.equal(res3.matchedQuestion.id, 10);
+});
+
+test('dedup: detectDuplicateOrNearDuplicate preserves legitimate different questions sharing the same answer', () => {
+  const existingList = [
+    { id: 10, question_text: 'ما هي عاصمة سوريا؟', approved_answer: 'دمشق' },
+    { id: 30, question_text: 'من هو بطل مسلسل صح النوم؟', approved_answer: 'دريد لحام' },
+    { id: 40, question_text: 'من هو أبو تمام؟', approved_answer: 'شاعر' }
+  ];
+
+  // Negative 1: Capital of Syria vs Location of Umayyad Mosque (both "دمشق")
+  const res1 = detectDuplicateOrNearDuplicate(
+    { question_text: 'أين يقع الجامع الأموي؟', approved_answer: 'دمشق' },
+    existingList
+  );
+  assert.equal(res1.isDuplicate, false);
+  assert.equal(res1.matchType, 'none');
+
+  // Negative 2: Oldest inhabited capital vs Capital of Syria (both "دمشق")
+  const res2 = detectDuplicateOrNearDuplicate(
+    { question_text: 'ما هي أقدم عاصمة مأهولة في التاريخ؟', approved_answer: 'دمشق' },
+    existingList
+  );
+  assert.equal(res2.isDuplicate, false);
+  assert.equal(res2.matchType, 'none');
+
+  // Negative 3: Actor starred in Sah Al-Nawm vs Director of Al-Hudood film (both "دريد لحام")
+  const res3 = detectDuplicateOrNearDuplicate(
+    { question_text: 'من هو مخرج فيلم الحدود؟', approved_answer: 'دريد لحام' },
+    existingList
+  );
+  assert.equal(res3.isDuplicate, false);
+  assert.equal(res3.matchType, 'none');
+
+  // Negative 4: Abu Tammam vs Abu Firas (both "شاعر")
+  const res4 = detectDuplicateOrNearDuplicate(
+    { question_text: 'من هو أبو فراس؟', approved_answer: 'شاعر' },
+    existingList
+  );
+  assert.equal(res4.isDuplicate, false);
+  assert.equal(res4.matchType, 'none');
+});
+
+test('dedup: detectDuplicateOrNearDuplicate handles short questions and prevents false positives', () => {
+  const existingList = [
+    { id: 50, question_text: 'من هو سليم؟', approved_answer: 'تاجر' },
+    { id: 60, question_text: 'ما هو لون البحر؟', approved_answer: 'أزرق' }
+  ];
+
+  // Short distinct questions: "من هو سليم؟" vs "من هو نديم؟" sharing answer "تاجر"
+  const res1 = detectDuplicateOrNearDuplicate(
+    { question_text: 'من هو نديم؟', approved_answer: 'تاجر' },
+    existingList
+  );
+  assert.equal(res1.isDuplicate, false, 'Must not falsely flag 2-char name difference on short question');
+
+  // "ما هو لون السماء؟" vs "ما هو لون البحر؟" sharing answer "أزرق"
+  const res2 = detectDuplicateOrNearDuplicate(
+    { question_text: 'ما هو لون السماء؟', approved_answer: 'أزرق' },
+    existingList
+  );
+  assert.equal(res2.isDuplicate, false, 'Must not falsely flag color of sky vs sea');
+});
+
+test('dedup: detectDuplicateOrNearDuplicate honors excludeId for update without self-conflict', () => {
+  const existingList = [
+    { id: 10, question_text: 'ما هي عاصمة سوريا؟', approved_answer: 'دمشق' },
+    { id: 20, question_text: 'من هو نزار قباني؟', approved_answer: 'شاعر سوري' }
+  ];
+
+  // Updating question 10 without changing question text or answer
+  const res1 = detectDuplicateOrNearDuplicate(
+    { id: 10, question_text: 'ما هي عاصمة سوريا؟', approved_answer: 'دمشق' },
+    existingList,
+    { excludeId: 10 }
+  );
+  assert.equal(res1.isDuplicate, false, 'Must exclude self ID from conflict check');
+
+  // Updating question 10 to near-duplicate of question 20 with same answer
+  const res2 = detectDuplicateOrNearDuplicate(
+    { id: 10, question_text: 'من هو نزار قبانى؟', approved_answer: 'شاعر سوري' },
+    existingList,
+    { excludeId: 10 }
+  );
+  assert.equal(res2.isDuplicate, true);
+  assert.equal(res2.matchedQuestion.id, 20);
 });
 
 

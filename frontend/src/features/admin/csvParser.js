@@ -21,10 +21,14 @@ export const VALID_CATEGORY_IDS = Object.freeze(ALL_CATEGORIES.map(c => c.id));
 export function normalizeArabicText(str = '') {
   if (typeof str !== 'string') return '';
   return str
-    .replace(/[\u064B-\u065F\u0670]/g, '') // remove tashkeel/harakat
+    .replace(/[\u0640]/g, '') // remove tatweel / kashida (ـ)
+    .replace(/[\u064B-\u065F\u0670]/g, '') // remove tashkeel/harakat/dagger alif
+    .replace(/[\u200B-\u200D\uFEFF]/g, ' ') // replace zero-width formatting characters with space
     .replace(/[إأآا]/g, 'ا')
     .replace(/ة/g, 'ه')
     .replace(/ى/g, 'ي')
+    .replace(/[\u06A9]/g, 'ك') // Farsi Kaf -> Arabic Kaf
+    .replace(/[\u06CC]/g, 'ي') // Farsi Yeh -> Arabic Yaa
     .replace(/[.,!؟?;:—\-_'"`~()[\]{}]/g, '') // strip punctuation
     .replace(/\s+/g, ' ')
     .trim()
@@ -253,7 +257,7 @@ export function validateCSVRows(rows = [], existingQuestions = []) {
       rowErrors.push(`الفئة "${categoryRaw}" غير معروفة في قائمة فئات اللعبة المعتمدة.`);
     }
 
-    // 4. Duplicate checks
+    // 4. Duplicate checks (local check for exact duplicates)
     const normalizedQuestion = normalizeArabicText(questionTextRaw);
     let isDuplicate = false;
     let duplicateNote = '';
@@ -262,11 +266,12 @@ export function validateCSVRows(rows = [], existingQuestions = []) {
       if (fileSeenQuestions.has(normalizedQuestion)) {
         internalDuplicates++;
         isDuplicate = true;
-        const prevRow = fileSeenQuestions.get(normalizedQuestion);
+        const prev = fileSeenQuestions.get(normalizedQuestion);
+        const prevRow = typeof prev === 'object' && prev !== null ? prev.rowNum : prev;
         duplicateNote = `سؤال مكرر داخل نفس الملف (مطابق للسطر ${prevRow}).`;
         rowErrors.push(duplicateNote);
       } else {
-        fileSeenQuestions.set(normalizedQuestion, rowNum);
+        fileSeenQuestions.set(normalizedQuestion, { rowNum, text: questionTextRaw, answer: answerRaw });
       }
 
       if (existingNormalizedMap.has(normalizedQuestion)) {
@@ -319,3 +324,99 @@ export function generateCSVTemplate() {
   const sample2 = '"دراما وتلفزيون سوري",400,"ما اسم الحارة الشامية التي دارت فيها أحداث المسلسل الكوميدي صح النوم؟","حارة كل مين إيدو إلو","بطولة دريد لحام ونهاد قلعي","حارة كل مين إيدو إلو"\r\n';
   return BOM + header + sample1 + sample2;
 }
+
+/**
+ * Formats a server conflict detail object into a clear, user-friendly Arabic message.
+ * Safely handles missing fields without producing 'undefined'.
+ * 
+ * @param {Object|string} detail Server conflict detail
+ * @returns {string} Formatted Arabic error message
+ */
+export function formatServerConflictDetail(detail) {
+  if (!detail) {
+    return 'تعارض في بيانات السؤال.';
+  }
+
+  if (typeof detail === 'string') {
+    return detail.trim() || 'تعارض في بيانات السؤال.';
+  }
+
+  const rowNum = typeof detail.rowNumber === 'number'
+    ? detail.rowNumber
+    : (typeof detail.row === 'number' ? detail.row : null);
+  const rowPrefix = rowNum ? `السطر ${rowNum}: ` : '';
+
+  const firstRow = typeof detail.firstRow === 'number'
+    ? detail.firstRow
+    : (typeof detail.matchedQuestion?.rowNumber === 'number' ? detail.matchedQuestion.rowNumber : null);
+
+  const matchedId = (detail.matchedQuestion && detail.matchedQuestion.id !== undefined && detail.matchedQuestion.id !== null)
+    ? detail.matchedQuestion.id
+    : null;
+
+  const matchedText = typeof detail.matchedQuestion?.question_text === 'string'
+    ? detail.matchedQuestion.question_text.trim()
+    : '';
+
+  const matchType = detail.matchType || '';
+  const isExact = matchType === 'exact_question' || (typeof detail.error === 'string' && detail.error.includes('مطابق'));
+
+  // 1. Intra-file / intra-batch duplicate
+  if (firstRow !== null) {
+    const textSnippet = matchedText ? `: "${matchedText}"` : '';
+    if (isExact) {
+      return `${rowPrefix}السؤال مكرر مع سؤال آخر داخل الملف في السطر ${firstRow}${textSnippet}.`;
+    }
+    return `${rowPrefix}السؤال مشابه جدًا لسؤال آخر داخل الملف في السطر ${firstRow}${textSnippet}.`;
+  }
+
+  // 2. Database conflict with matchedId
+  if (matchedId !== null) {
+    const textSnippet = matchedText ? `: "${matchedText}"` : '';
+    if (isExact) {
+      return `${rowPrefix}يوجد سؤال مطابق مسبقًا في بنك الأسئلة (المعرف: ${matchedId})${textSnippet}.`;
+    }
+    return `${rowPrefix}السؤال مشابه جدًا لسؤال موجود مسبقًا في بنك الأسئلة (المعرف: ${matchedId})${textSnippet}.`;
+  }
+
+  // 3. Matched question text without ID or firstRow
+  if (matchedText) {
+    if (isExact) {
+      return `${rowPrefix}يوجد سؤال مطابق مسبقًا في بنك الأسئلة: "${matchedText}".`;
+    }
+    return `${rowPrefix}السؤال مشابه جدًا لسؤال موجود مسبقًا: "${matchedText}".`;
+  }
+
+  // 4. Fallback to detail.error if provided
+  if (typeof detail.error === 'string' && detail.error.trim()) {
+    const errText = detail.error.trim();
+    return rowPrefix ? `${rowPrefix}${errText}` : errText;
+  }
+
+  // 5. Ultimate fallback
+  return rowPrefix ? `${rowPrefix}تعارض في بيانات السؤال.` : 'تعارض في بيانات السؤال.';
+}
+
+/**
+ * Helper to determine if a CSV dataset can be submitted to the backend.
+ * Enforces strict client-side gate: must succeed, have zero invalid rows, and at least 1 valid row.
+ * 
+ * @param {Object} validationResult Result from validateCSVRows
+ * @returns {{ canSubmit: boolean, reason?: string }}
+ */
+export function canSubmitCSVImport(validationResult) {
+  if (!validationResult || !validationResult.success) {
+    return { canSubmit: false, reason: validationResult?.error || 'الملف غير صالح للاستيراد.' };
+  }
+  if (Array.isArray(validationResult.invalidRows) && validationResult.invalidRows.length > 0) {
+    return {
+      canSubmit: false,
+      reason: `الملف يحتوي على ${validationResult.invalidRows.length} أسطر غير صالحة تمنع الاستيراد.`
+    };
+  }
+  if (!Array.isArray(validationResult.validRows) || validationResult.validRows.length === 0) {
+    return { canSubmit: false, reason: 'لا توجد أسطر صالحة للاستيراد.' };
+  }
+  return { canSubmit: true };
+}
+

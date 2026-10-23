@@ -17,9 +17,18 @@ import {
   buildCorsHeaders,
   isExplicitDevEnvironment,
 } from "./cors.ts";
-import { normalizeArabicText, isUniqueViolation } from "./dedup.ts";
+import { normalizeArabicText, isUniqueViolation, detectDuplicateOrNearDuplicate, ExistingQuestionItem } from "./dedup.ts";
 
-export { normalizeIssuer, parseCorsAllowedOrigins, isOriginAllowed, buildCorsHeaders, normalizeArabicText, isUniqueViolation, isExplicitDevEnvironment };
+export {
+  normalizeIssuer,
+  parseCorsAllowedOrigins,
+  isOriginAllowed,
+  buildCorsHeaders,
+  normalizeArabicText,
+  isUniqueViolation,
+  isExplicitDevEnvironment,
+  detectDuplicateOrNearDuplicate,
+};
 
 const ALLOWED_POINTS = Object.freeze([200, 400, 600, 800]);
 const MAX_BULK_IMPORT_LIMIT = 200;
@@ -231,10 +240,75 @@ export function parseSortParams(
   };
 }
 
+export const DEDUP_FETCH_PAGE_SIZE = 1000;
+
+export interface FetchQuestionsForDedupOptions {
+  excludeId?: number | null;
+  pageSize?: number;
+}
+
+/**
+ * Sequentially fetches all questions for duplicate checking across pages.
+ * Overcomes PostgREST's default max-rows (1000) result ceiling.
+ * Fails closed immediately on any database query error.
+ */
+export async function fetchAllQuestionsForDuplicateCheck(
+  supabase: SupabaseClient | { from: (...args: any[]) => any },
+  options?: FetchQuestionsForDedupOptions
+): Promise<{
+  data: ExistingQuestionItem[] | null;
+  error: any;
+}> {
+  const pageSize = options?.pageSize && options.pageSize > 0 ? options.pageSize : DEDUP_FETCH_PAGE_SIZE;
+  const allQuestions: ExistingQuestionItem[] = [];
+  let from = 0;
+
+  while (true) {
+    let query = supabase
+      .from("questions")
+      .select("id, question_text, approved_answer");
+
+    if (options?.excludeId !== undefined && options?.excludeId !== null) {
+      if (typeof query.neq === "function") {
+        query = query.neq("id", options.excludeId);
+      }
+    }
+
+    if (typeof query.order === "function") {
+      query = query.order("id", { ascending: true });
+    }
+
+    if (typeof query.range === "function") {
+      query = query.range(from, from + pageSize - 1);
+    }
+
+    const { data, error } = await query;
+
+    if (error) {
+      return { data: null, error };
+    }
+
+    if (!data || data.length === 0) {
+      break;
+    }
+
+    allQuestions.push(...(data as ExistingQuestionItem[]));
+
+    if (typeof query.range !== "function" || data.length < pageSize) {
+      break;
+    }
+
+    from += pageSize;
+  }
+
+  return { data: allQuestions, error: null };
+}
+
 export interface HandlerOptions {
   env?: Record<string, string>;
   authOptions?: Parameters<typeof authenticateAdmin>[1];
   supabaseClient?: SupabaseClient | { from: (...args: any[]) => any };
+  dedupPageSize?: number;
 }
 
 export async function handleAdminQuestions(
@@ -479,22 +553,102 @@ export async function handleAdminQuestions(
           );
         }
 
-        // Intra-batch duplicate check: reject the entire batch if it contains internal duplicates
-        const seenInBatch = new Map<string, number>();
-        const batchDuplicateErrors = [];
+        // Pre-fetch all existing DB questions paginated to prevent PostgREST default max-rows truncation
+        const { data: existingDbQuestions, error: checkError } = await fetchAllQuestionsForDuplicateCheck(supabase, {
+          pageSize: options?.dedupPageSize,
+        });
+
+        if (checkError) {
+          console.error("Error querying existing questions for bulk duplicate check:", checkError.message);
+          return errorResponse("تعذر التحقق من تكرار الأسئلة بسبب خطأ في قاعدة البيانات.", 500);
+        }
+
+        const dbQuestionsList = existingDbQuestions || [];
+        const acceptedBatchQuestions: Array<ExistingQuestionItem & { rowNumber: number }> = [];
+        const batchDuplicateErrors: Array<{
+          rowNumber: number;
+          firstRow?: number;
+          matchType?: string;
+          error: string;
+          matchedQuestion?: {
+            rowNumber?: number;
+            question_text: string;
+            approved_answer?: string;
+          };
+        }> = [];
+        const dbDuplicateErrors: Array<{
+          rowNumber: number;
+          matchType?: string;
+          error: string;
+          matchedQuestion?: {
+            id?: number;
+            question_text: string;
+            approved_answer?: string;
+          };
+        }> = [];
 
         for (let i = 0; i < sanitizedBatch.length; i++) {
+          const item = sanitizedBatch[i];
           const rowNum = rowNumbers[i];
-          const norm = normalizeArabicText(sanitizedBatch[i].question_text);
-          if (seenInBatch.has(norm)) {
-            const firstRow = seenInBatch.get(norm)!;
+          const candidate = {
+            question_text: item.question_text,
+            approved_answer: item.approved_answer,
+          };
+
+          // Step 1: Intra-batch check against previously accepted questions in the CSV batch
+          const intraCheck = detectDuplicateOrNearDuplicate(candidate, acceptedBatchQuestions);
+          if (intraCheck.isDuplicate) {
+            const firstRow = (intraCheck.matchedQuestion as any)?.rowNumber || intraCheck.matchedQuestion?.id;
+            const firstText = intraCheck.matchedQuestion?.question_text || "";
+            const firstAnswer = intraCheck.matchedQuestion?.approved_answer || "";
             batchDuplicateErrors.push({
               rowNumber: rowNum,
-              error: `سؤال مكرر داخل نفس الدفعة (مطابق للسطر ${firstRow}).`,
+              firstRow: typeof firstRow === "number" ? firstRow : undefined,
+              matchType: intraCheck.matchType,
+              error: intraCheck.matchType === "exact_question"
+                ? `سؤال مكرر داخل نفس الدفعة (مطابق للسطر ${firstRow}).`
+                : `سؤال شديد الشبه بسؤال آخر في نفس الدفعة لنفس الإجابة (مطابق للسطر ${firstRow}: "${firstText}").`,
+              matchedQuestion: {
+                rowNumber: typeof firstRow === "number" ? firstRow : undefined,
+                question_text: firstText,
+                approved_answer: firstAnswer,
+              },
             });
-          } else {
-            seenInBatch.set(norm, rowNum);
+            continue;
           }
+
+          // Step 2: Database check against all existing questions
+          const dbCheck = detectDuplicateOrNearDuplicate(candidate, dbQuestionsList);
+          if (dbCheck.isDuplicate) {
+            const matchedId = dbCheck.matchedQuestion?.id;
+            const matchedText = dbCheck.matchedQuestion?.question_text || "";
+            const matchedAnswer = dbCheck.matchedQuestion?.approved_answer || "";
+            dbDuplicateErrors.push({
+              rowNumber: rowNum,
+              matchType: dbCheck.matchType,
+              error: dbCheck.matchType === "exact_question"
+                ? (matchedId
+                    ? `سؤال موجود مسبقاً في بنك الأسئلة (المعرف: ${matchedId}): "${matchedText}".`
+                    : "سؤال موجود مسبقاً في بنك الأسئلة ولا يمكن تكراره.")
+                : (dbCheck.reason ||
+                    `يوجد سؤال شديد الشبه بهذا السؤال لنفس الإجابة مسبقاً في بنك الأسئلة (المعرف: ${matchedId}): "${matchedText}".`),
+              matchedQuestion: matchedId ? {
+                id: matchedId,
+                question_text: matchedText,
+                approved_answer: matchedAnswer,
+              } : undefined,
+            });
+            continue;
+          }
+
+          // Step 3: Candidate is valid and unique so far; add to accepted list for subsequent batch comparisons
+          acceptedBatchQuestions.push({
+            id: rowNum,
+            question_text: item.question_text,
+            approved_answer: item.approved_answer,
+            normalized_text: normalizeArabicText(item.question_text),
+            rowNumber: rowNum,
+          });
         }
 
         if (batchDuplicateErrors.length > 0) {
@@ -503,32 +657,6 @@ export async function handleAdminQuestions(
             400,
             batchDuplicateErrors
           );
-        }
-
-        // Pre-check DB duplicates for Bulk Import (defense-in-depth before UNIQUE INDEX is enforced)
-        const { data: existingQuestions, error: checkError } = await supabase
-          .from("questions")
-          .select("id, question_text");
-
-        if (checkError) {
-          console.error("Error querying existing questions for bulk duplicate check:", checkError.message);
-          return errorResponse("تعذر التحقق من تكرار الأسئلة بسبب خطأ في قاعدة البيانات.", 500);
-        }
-
-        const existingNormalizedSet = new Set(
-          (existingQuestions || []).map((q: any) => normalizeArabicText(q.question_text || q.question))
-        );
-
-        const dbDuplicateErrors = [];
-        for (let i = 0; i < sanitizedBatch.length; i++) {
-          const rowNum = rowNumbers[i];
-          const norm = normalizeArabicText(sanitizedBatch[i].question_text);
-          if (existingNormalizedSet.has(norm)) {
-            dbDuplicateErrors.push({
-              rowNumber: rowNum,
-              error: "سؤال موجود مسبقاً في بنك الأسئلة ولا يمكن تكراره.",
-            });
-          }
         }
 
         if (dbDuplicateErrors.length > 0) {
@@ -570,24 +698,32 @@ export async function handleAdminQuestions(
       const val = validateQuestionInput(body);
       if (!val.valid) return errorResponse(val.error || "بيانات السؤال غير مكتملة.", 400);
 
-      // Duplicate Check: Verify that no existing question shares the same normalized text
+      // Duplicate Check: Server-side check against all existing questions in database (paginated)
       const normalizedTarget = normalizeArabicText(val.sanitized.question_text);
 
-      const { data: existingQuestions, error: checkError } = await supabase
-        .from("questions")
-        .select("id, question_text");
+      const { data: existingQuestions, error: checkError } = await fetchAllQuestionsForDuplicateCheck(supabase, {
+        pageSize: options?.dedupPageSize,
+      });
 
       if (checkError) {
         console.error("Error querying existing questions for duplicate check:", checkError.message);
         return errorResponse("تعذر التحقق من تكرار السؤال بسبب خطأ في قاعدة البيانات.", 500);
       }
 
-      const isDuplicate = (existingQuestions || []).some(
-        (q: any) => normalizeArabicText(q.question_text || q.question) === normalizedTarget
+      const dupResult = detectDuplicateOrNearDuplicate(
+        {
+          question_text: val.sanitized.question_text,
+          approved_answer: val.sanitized.approved_answer,
+        },
+        existingQuestions || []
       );
 
-      if (isDuplicate) {
-        return errorResponse("هذا السؤال موجود مسبقاً في بنك الأسئلة ولا يمكن تكراره.", 409);
+      if (dupResult.isDuplicate) {
+        const errorMsg = dupResult.reason || "هذا السؤال موجود مسبقاً في بنك الأسئلة ولا يمكن تكراره.";
+        return errorResponse(errorMsg, 409, {
+          matchType: dupResult.matchType,
+          matchedQuestion: dupResult.matchedQuestion,
+        });
       }
 
       const payload = {
@@ -624,23 +760,35 @@ export async function handleAdminQuestions(
 
       const normalizedTarget = normalizeArabicText(val.sanitized.question_text);
 
-      // Pre-check for duplicate if text matches an existing question (excluding self ID!)
-      const { data: existingQuestions, error: checkError } = await supabase
-        .from("questions")
-        .select("id, question_text")
-        .neq("id", targetId);
+      // Pre-check for duplicate or near-duplicate if text matches an existing question (excluding self ID across all pages!)
+      const { data: existingQuestions, error: checkError } = await fetchAllQuestionsForDuplicateCheck(supabase, {
+        excludeId: targetId,
+        pageSize: options?.dedupPageSize,
+      });
 
       if (checkError) {
         console.error("Error querying existing questions for update duplicate check:", checkError.message);
         return errorResponse("تعذر التحقق من تكرار السؤال بسبب خطأ في قاعدة البيانات.", 500);
       }
 
-      const isDuplicate = (existingQuestions || []).some(
-        (q: any) => normalizeArabicText(q.question_text || q.question) === normalizedTarget
+      const dupResult = detectDuplicateOrNearDuplicate(
+        {
+          id: targetId,
+          question_text: val.sanitized.question_text,
+          approved_answer: val.sanitized.approved_answer,
+        },
+        existingQuestions || [],
+        { excludeId: targetId }
       );
 
-      if (isDuplicate) {
-        return errorResponse("لا يمكن تعديل السؤال لأن النص الجديد مكرر وموجود مسبقاً في بنك الأسئلة.", 409);
+      if (dupResult.isDuplicate) {
+        const errorMsg = dupResult.matchType === "exact_question"
+          ? "لا يمكن تعديل السؤال لأن النص الجديد مكرر وموجود مسبقاً في بنك الأسئلة."
+          : (dupResult.reason || "لا يمكن تعديل السؤال لأن النص الجديد مكرر وموجود مسبقاً في بنك الأسئلة.");
+        return errorResponse(errorMsg, 409, {
+          matchType: dupResult.matchType,
+          matchedQuestion: dupResult.matchedQuestion,
+        });
       }
 
       const updatePayload = {
