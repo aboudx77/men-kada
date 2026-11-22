@@ -873,10 +873,10 @@ function SetupPage({ onStartGame, onBack }) {
                 {/* Team 2 (Left) */}
                 <div className="team-setup-card team-b">
                   <div className="team-setup-header">
-                    <span className="team-setup-title" style={{ color: '#d97706' }}>
+                    <span className="team-setup-title" style={{ color: '#b45309' }}>
                       الفريق الثاني
                     </span>
-                    <span style={{ fontSize: '0.9rem', color: '#d97706', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                    <span style={{ fontSize: '0.9rem', color: '#b45309', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
                       <span className="team-indicator-dot amber" aria-hidden="true" />
                       <span>اللون الأصفر</span>
                     </span>

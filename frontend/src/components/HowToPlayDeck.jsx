@@ -3,7 +3,6 @@ import {
   ChevronRight, 
   ChevronLeft, 
   BookOpen, 
-  Sparkles, 
   ArrowLeft, 
   Play,
   Layers,
@@ -81,7 +80,7 @@ const renderDeckIcon = (cardId, accentColor) => {
   const props = { size: 38, strokeWidth: 2.2, color: accentColor };
   switch (cardId) {
     case 'intro':
-      return <Sparkles {...props} />;
+      return <BookOpen {...props} />;
     case 'step-1':
       return <Layers {...props} />;
     case 'step-2':
@@ -93,7 +92,7 @@ const renderDeckIcon = (cardId, accentColor) => {
     case 'step-5':
       return <Trophy {...props} />;
     default:
-      return <Sparkles {...props} />;
+      return <BookOpen {...props} />;
   }
 };
 
@@ -153,12 +152,8 @@ export function HowToPlayDeck({ onStart }) {
     <section id="how-to-play-section" className="how-to-play-deck-section">
       {/* Section Header */}
       <div className="deck-section-header">
-        <div className="section-pill-badge green">
-          <BookOpen size={16} />
-          <span>طريقة اللعب</span>
-        </div>
         <h2 className="deck-main-heading">
-          طريقة اللعب في ٥ خطوات 🎮
+          طريقة اللعب في ٥ خطوات
         </h2>
         <p className="deck-sub-heading">
           تصفّح كروت الدليل التفاعلية بالأسفل بالضغط على الأسهم الجانبية لاكتشاف خطوات اللعبة:
@@ -307,7 +302,7 @@ export function HowToPlayDeck({ onStart }) {
                         if (el) el.scrollIntoView({ behavior: 'smooth' });
                       }}
                     >
-                      <Sparkles size={16} />
+                      <Zap size={16} />
                       <span>دليل وسائل المساعدة بالأسفل ↓</span>
                     </button>
                   )}

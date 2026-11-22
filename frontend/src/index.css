@@ -301,7 +301,7 @@ button:focus:not(:focus-visible),
 .upcoming-chip-tag {
   font-size: 0.72rem;
   font-weight: 800;
-  color: var(--text-muted);
+  color: #475569;
   background: var(--surface-subtle);
   padding: 2px 8px;
   border-radius: var(--radius-pill);
@@ -1161,70 +1161,6 @@ body {
   font-weight: 600;
 }
 
-/* Category Filter & Toolbar Bar */
-.category-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  background: var(--bg-card);
-  padding: 16px 24px;
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
-  border: 1px solid var(--border-color);
-  margin-bottom: 24px;
-}
-
-.filter-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.filter-btn {
-  background: #f8fafc;
-  border: 1px solid var(--border-color);
-  color: var(--text-secondary);
-  padding: 8px 16px;
-  border-radius: var(--radius-pill);
-  font-weight: 700;
-  font-size: 0.95rem;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.filter-btn:hover {
-  background: #f1f5f9;
-  color: var(--syrian-green);
-}
-
-.filter-btn.active {
-  background: var(--syrian-green);
-  color: white;
-  border-color: var(--syrian-green);
-}
-
-.random-btn {
-  background: linear-gradient(135deg, #f59e0b, #d97706);
-  color: white;
-  border: none;
-  padding: 10px 20px;
-  border-radius: var(--radius-pill);
-  font-weight: 800;
-  font-size: 1rem;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  box-shadow: 0 4px 12px rgba(217, 119, 6, 0.3);
-  transition: all 0.2s ease;
-}
-
-.random-btn:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 6px 16px rgba(217, 119, 6, 0.4);
-}
 
 /* Category Cards Grid (Balanced flexible layout with centered final row) */
 .categories-grid {
@@ -1603,62 +1539,6 @@ body {
   font-weight: 800;
 }
 
-/* Tactical Cards Selection Pills */
-.tactical-cards-title {
-  font-size: 1rem;
-  font-weight: 800;
-  color: var(--text-secondary);
-  margin-bottom: 12px;
-  display: flex;
-  justify-content: space-between;
-}
-
-.tactical-cards-row {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
-}
-
-.tactical-card-pill {
-  background: #ffffff;
-  border: 2px solid var(--border-color);
-  border-radius: var(--radius-md);
-  padding: 10px 8px;
-  text-align: center;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-}
-
-.tactical-card-pill:hover {
-  border-color: #94a3b8;
-  transform: translateY(-2px);
-}
-
-.tactical-card-pill.selected {
-  background: rgba(0, 122, 61, 0.08);
-  border-color: var(--syrian-green);
-  box-shadow: 0 4px 10px rgba(0, 122, 61, 0.15);
-}
-
-.tactical-card-pill.disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-  transform: none;
-}
-
-.card-icon {
-  font-size: 1.4rem;
-}
-
-.card-name {
-  font-size: 0.8rem;
-  font-weight: 800;
-  color: var(--text-main);
-}
 
 /* Big Start Button */
 .btn-start-game {
@@ -2775,9 +2655,6 @@ body {
   }
   .game-hud {
     grid-template-columns: 1fr;
-  }
-  .tactical-cards-row {
-    grid-template-columns: repeat(2, 1fr);
   }
 }
 
@@ -4489,7 +4366,7 @@ input:focus-visible,
 [role="checkbox"]:focus-visible,
 .seenjeem-pill:focus-visible,
 .category-card:focus-visible,
-.tactical-card-pill:focus-visible {
+.tactical-card-tile:focus-visible {
   outline: 2.5px solid var(--syrian-green) !important;
   outline-offset: 3px !important;
   box-shadow: 0 0 0 4px rgba(0, 122, 61, 0.28) !important;
