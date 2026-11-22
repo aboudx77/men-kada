@@ -1,5 +1,18 @@
 import React, { useState } from 'react';
-import { Shuffle, Check, ArrowRight, ArrowLeft, Lock, Search, Dices, ListOrdered, AlertCircle } from 'lucide-react';
+import { 
+  Shuffle, 
+  Check, 
+  ArrowRight, 
+  ArrowLeft, 
+  Lock, 
+  Search, 
+  Dices, 
+  ListOrdered, 
+  AlertCircle, 
+  Users, 
+  User, 
+  RotateCcw 
+} from 'lucide-react';
 import { ALL_CATEGORIES, TACTICAL_CARDS } from '../data/categories';
 import CategoryIllustration from './CategoryIllustration';
 import TacticalCardIcon from './TacticalCardIcon';
@@ -49,7 +62,7 @@ function SetupPage({ onStartGame, onBack }) {
 
   const toggleCategory = (cat) => {
     if (cat.locked) {
-      setCategoryError('هذه الفئة قيد الإعداد والتجهيز وستتوفر قريباً! ✨');
+      setCategoryError('هذه الفئة قيد الإعداد والتجهيز وستتوفر قريباً');
       return;
     }
     const catId = cat.id;
@@ -202,7 +215,7 @@ function SetupPage({ onStartGame, onBack }) {
       return;
     }
 
-    // Legacy Team Mode
+    // Two-Team Mode
     const teamResult = validateTeamSetup({
       teamA: teamAName,
       teamB: teamBName,
@@ -231,104 +244,91 @@ function SetupPage({ onStartGame, onBack }) {
 
   return (
     <div>
-      {/* Top Banner (Seen Jeem compact curved banner) */}
-      <section className="hero-banner" style={{ padding: '40px 20px 60px' }}>
-        <div className="hero-stars" style={{ fontSize: '1.6rem' }}>★ ★ ★</div>
-        <h1 className="hero-logo-text" style={{ fontSize: '3.2rem' }}>إنشاء مباراة جديدة</h1>
-        <p className="hero-tagline" style={{ fontSize: '1.4rem' }}>
-          لعبة جماعية تفاعلية نختبر فيها معرفتكم وثقافتكم السورية
-        </p>
-        <p className="hero-subtext" style={{ marginBottom: '10px' }}>
-          اختر الفئات الـ ٦ المناسبة وحدد أسماء الفريقين ووسائل المساعدة
-        </p>
+      {/* Compact Top Header */}
+      <header className="setup-top-header">
+        <div className="setup-top-inner">
+          <button
+            type="button"
+            className="setup-back-btn"
+            onClick={onBack}
+            aria-label="الرجوع للرئيسية"
+          >
+            <ArrowRight size={18} />
+            <span>الرجوع للرئيسية</span>
+          </button>
 
-        {/* Back button */}
-        <button
-          onClick={onBack}
-          style={{
-            background: 'rgba(255, 255, 255, 0.2)',
-            color: 'white',
-            border: 'none',
-            padding: '8px 20px',
-            borderRadius: 'var(--radius-pill)',
-            fontWeight: 700,
-            cursor: 'pointer',
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '6px'
-          }}
-        >
-          <ArrowRight size={18} />
-          الرجوع للرئيسية
-        </button>
-      </section>
+          <div className="setup-title-group">
+            <h1 className="setup-main-title">إنشاء مباراة جديدة</h1>
+            <p className="setup-main-subtext">
+              حدد فئات المباراة وأسماء الفرق ووسائل المساعدة التكتيكية
+            </p>
+          </div>
+        </div>
+      </header>
 
-      <main className="main-wrapper" style={{ marginTop: '40px' }}>
+      <main className="main-wrapper" style={{ marginTop: '32px' }}>
         {/* Step 1: Category Picker */}
-        <div className="section-header">
-          <h2 className="section-title">اختر الفئات</h2>
+        <div className="section-header" style={{ marginBottom: '20px' }}>
+          <h2 className="section-title">اختر فئات المباراة</h2>
           <p className="section-subtitle">
-            تم اختيار ({selectedCategories.length} / ٦) فئات للمباراة
+            اختر ٦ فئات تخوض بها فرقك غمار التحدي الثقافي
           </p>
           {categoryError && (
-            <div
-              role="alert"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '8px',
-                background: '#fef2f2',
-                border: '1.5px solid #f87171',
-                color: '#991b1b',
-                borderRadius: '999px',
-                padding: '6px 18px',
-                marginTop: '10px',
-                fontSize: '0.92rem',
-                fontWeight: 700,
-                boxShadow: '0 2px 8px rgba(239, 68, 68, 0.12)'
-              }}
-            >
+            <div role="alert" className="setup-alert-badge">
               <AlertCircle size={16} />
               <span>{categoryError}</span>
             </div>
           )}
         </div>
 
-        {/* Toolbar */}
-        <div className="category-toolbar">
-          <button className="random-btn" onClick={selectRandomCategories}>
-            <Shuffle size={18} />
-            <span>اختر فئات عشوائية</span>
-          </button>
+        {/* Category Toolbar Modern */}
+        <div className="category-toolbar-modern">
+          {/* Upper Row: Search Box, Random Selection, Counter */}
+          <div className="category-toolbar-upper">
+            <div className="category-search-box">
+              <Search size={16} className="category-search-icon" aria-hidden="true" />
+              <input
+                type="text"
+                placeholder="ابحث عن فئة..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="category-search-input"
+                aria-label="البحث عن فئة"
+              />
+            </div>
 
-          <div className="filter-pills">
+            <div className="category-toolbar-actions">
+              <button
+                type="button"
+                className="setup-random-btn"
+                onClick={selectRandomCategories}
+                title="اختيار عشوائي لـ 6 فئات متاحة"
+              >
+                <Shuffle size={16} />
+                <span>اختيار عشوائي</span>
+              </button>
+
+              <div className={`category-counter-chip ${selectedCategories.length === 6 ? 'full' : ''}`}>
+                <span>الفئات المختارة:</span>
+                <strong>{selectedCategories.length} / ٦</strong>
+              </div>
+            </div>
+          </div>
+
+          {/* Horizontal Scrollable Chips Row */}
+          <div className="filter-chips-scroll" role="tablist" aria-label="تصفية الفئات">
             {['الكل', 'شخصيات', 'أمثال', 'دراما', 'جغرافيا', 'مطبخ', 'سبيستون', 'رياضة', 'طرب', 'تراث', 'تاريخ'].map((filter) => (
               <button
                 key={filter}
-                className={`filter-btn ${activeFilter === filter ? 'active' : ''}`}
+                type="button"
+                role="tab"
+                aria-selected={activeFilter === filter}
+                className={`filter-chip ${activeFilter === filter ? 'active' : ''}`}
                 onClick={() => setActiveFilter(filter)}
               >
                 {filter}
               </button>
             ))}
-          </div>
-
-          <div style={{ minWidth: '220px', position: 'relative', display: 'flex', alignItems: 'center' }}>
-            <Search size={16} style={{ position: 'absolute', right: '14px', color: '#94a3b8', pointerEvents: 'none' }} />
-            <input
-              type="text"
-              placeholder="ابحث عن فئة..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              style={{
-                width: '100%',
-                padding: '8px 36px 8px 16px',
-                borderRadius: 'var(--radius-pill)',
-                border: '1px solid var(--border-color)',
-                fontFamily: 'inherit',
-                fontSize: '0.95rem'
-              }}
-            />
           </div>
         </div>
 
@@ -352,11 +352,11 @@ function SetupPage({ onStartGame, onBack }) {
                   }
                 }}
                 onClick={() => {
-                  if (isLocked) return; // لا تفعل شيئاً للفئات المقفلة
+                  if (isLocked) return;
                   toggleCategory(cat);
                 }}
               >
-                {/* Seen Jeem Circular Info Button - فقط للفئات المتاحة */}
+                {/* Circular Info Button */}
                 {!isLocked && (
                   <button
                     type="button"
@@ -372,14 +372,14 @@ function SetupPage({ onStartGame, onBack }) {
                   </button>
                 )}
 
-                {/* Seen Jeem Selection Badge */}
+                {/* Selection Badge */}
                 {isSelected && !isLocked && (
                   <div className="category-select-badge">
                     <Check size={18} />
                   </div>
                 )}
 
-                {/* Seen Jeem Dark Tooltip Popover */}
+                {/* Tooltip Popover */}
                 {activeTooltipId === cat.id && (
                   <div
                     className="category-tooltip-popover"
@@ -389,7 +389,7 @@ function SetupPage({ onStartGame, onBack }) {
                   </div>
                 )}
 
-                {/* Seen Jeem Card Body */}
+                {/* Card Body */}
                 <div className="category-card-inner">
                   {isLocked && (
                     <div className="locked-overlay">
@@ -425,7 +425,7 @@ function SetupPage({ onStartGame, onBack }) {
           </div>
 
           {/* Mode Switcher */}
-          <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '32px', gap: '14px', flexWrap: 'wrap' }}>
+          <div className="setup-mode-selector">
             <button
               type="button"
               onClick={() => {
@@ -437,23 +437,10 @@ function SetupPage({ onStartGame, onBack }) {
                 setMissingStarterSelection(false);
                 setEmptyTeamCardSide(null);
               }}
-              style={{
-                padding: '10px 24px',
-                borderRadius: '999px',
-                border: '2px solid',
-                borderColor: gameMode === 'teams' ? 'var(--syrian-green, #007a3d)' : '#cbd5e1',
-                background: gameMode === 'teams' ? 'var(--syrian-green, #007a3d)' : '#ffffff',
-                color: gameMode === 'teams' ? '#ffffff' : '#475569',
-                fontWeight: 800,
-                cursor: 'pointer',
-                fontSize: '1rem',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '8px',
-                boxShadow: gameMode === 'teams' ? '0 4px 14px rgba(0, 122, 61, 0.25)' : 'none'
-              }}
+              className={`setup-mode-btn ${gameMode === 'teams' ? 'active-teams' : ''}`}
             >
-              <span>👥 نمط الفرق (فريقين)</span>
+              <Users size={18} />
+              <span>نمط الفرق (فريقين)</span>
             </button>
             <button
               type="button"
@@ -466,23 +453,10 @@ function SetupPage({ onStartGame, onBack }) {
                 setMissingStarterSelection(false);
                 setEmptyTeamCardSide(null);
               }}
-              style={{
-                padding: '10px 24px',
-                borderRadius: '999px',
-                border: '2px solid',
-                borderColor: gameMode === 'ffa' ? '#8b5cf6' : '#cbd5e1',
-                background: gameMode === 'ffa' ? '#8b5cf6' : '#ffffff',
-                color: gameMode === 'ffa' ? '#ffffff' : '#475569',
-                fontWeight: 800,
-                cursor: 'pointer',
-                fontSize: '1rem',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '8px',
-                boxShadow: gameMode === 'ffa' ? '0 4px 14px rgba(139, 92, 246, 0.25)' : 'none'
-              }}
+              className={`setup-mode-btn ${gameMode === 'ffa' ? 'active-ffa' : ''}`}
             >
-              <span>🎯 نمط فردي (Free-for-All)</span>
+              <User size={18} />
+              <span>نمط فردي (Free-for-All)</span>
             </button>
           </div>
 
@@ -543,98 +517,108 @@ function SetupPage({ onStartGame, onBack }) {
                   gap: '20px',
                   marginBottom: '32px'
                 }}>
-                  {ffaPlayers.slice(0, ffaPlayerCount).map((player, pIdx) => (
-                    <div key={player.id} className="team-setup-card" style={{ borderColor: `${player.color}40`, borderTopWidth: '4px', borderTopColor: player.color }}>
-                      <div className="team-setup-header">
-                        <span className="team-setup-title" style={{ color: player.color }}>
-                          {`اللاعب ${pIdx + 1}`}
-                        </span>
-                        <span style={{ fontSize: '0.85rem', color: player.color, fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                          <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: player.color, display: 'inline-block' }} aria-hidden="true" />
-                          <span>شارة فردية</span>
-                        </span>
-                      </div>
-
-                      <div style={{ marginBottom: '18px' }}>
-                        <input
-                          type="text"
-                          className="pill-input"
-                          value={player.name}
-                          maxLength={40}
-                          onChange={(e) => handleFfaPlayerNameChange(pIdx, e.target.value)}
-                          placeholder={`اسم اللاعب ${pIdx + 1}`}
-                          style={invalidPlayerIndices.includes(pIdx) ? { borderColor: '#ef4444', background: '#fef2f2' } : {}}
-                          required
-                        />
-                        {invalidPlayerIndices.includes(pIdx) && (
-                          <div style={{ color: '#dc2626', fontSize: '0.82rem', fontWeight: 700, marginTop: '6px', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                            <AlertCircle size={14} />
-                            <span>يرجى إدخال اسم للاعب</span>
-                          </div>
-                        )}
-                      </div>
-
-                      <div>
-                        <div className="tactical-cards-title">
-                          <span>اختر وسائل المساعدة:</span>
-                          <span style={{ color: player.color }}>({(player.cards || []).length} / ٣)</span>
+                  {ffaPlayers.slice(0, ffaPlayerCount).map((player, pIdx) => {
+                    const pickedCount = (player.cards || []).length;
+                    return (
+                      <div key={player.id} className="team-setup-card" style={{ borderColor: `${player.color}40`, borderTopWidth: '4px', borderTopColor: player.color }}>
+                        <div className="team-setup-header">
+                          <span className="team-setup-title" style={{ color: player.color }}>
+                            {`اللاعب ${pIdx + 1}`}
+                          </span>
+                          <span style={{ fontSize: '0.85rem', color: player.color, fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                            <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: player.color, display: 'inline-block' }} aria-hidden="true" />
+                            <span>شارة فردية</span>
+                          </span>
                         </div>
 
-                        {ffaCardError?.playerIndex === pIdx && (
-                          <div
-                            role="alert"
-                            style={{
-                              color: '#dc2626',
-                              background: '#fef2f2',
-                              border: '1px solid #fca5a5',
-                              borderRadius: '8px',
-                              padding: '4px 10px',
-                              fontSize: '0.82rem',
-                              fontWeight: 700,
-                              marginBottom: '8px',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '6px'
-                            }}
-                          >
-                            <AlertCircle size={14} />
-                            <span>{ffaCardError.message}</span>
-                          </div>
-                        )}
+                        <div style={{ marginBottom: '18px' }}>
+                          <input
+                            type="text"
+                            className="pill-input"
+                            value={player.name}
+                            maxLength={40}
+                            onChange={(e) => handleFfaPlayerNameChange(pIdx, e.target.value)}
+                            placeholder={`اسم اللاعب ${pIdx + 1}`}
+                            style={invalidPlayerIndices.includes(pIdx) ? { borderColor: '#ef4444', background: '#fef2f2' } : {}}
+                            required
+                          />
+                          {invalidPlayerIndices.includes(pIdx) && (
+                            <div style={{ color: '#dc2626', fontSize: '0.82rem', fontWeight: 700, marginTop: '6px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                              <AlertCircle size={14} />
+                              <span>يرجى إدخال اسم للاعب</span>
+                            </div>
+                          )}
+                        </div>
 
-                        <div className="tactical-cards-row">
-                          {availableCards.map(c => {
-                            const isPicked = (player.cards || []).includes(c.id);
-                            return (
-                              <div
-                                key={c.id}
-                                className={`tactical-card-pill ${isPicked ? 'selected' : ''}`}
-                                role="checkbox"
-                                aria-checked={isPicked}
-                                tabIndex={0}
-                                aria-label={`${c.name} - ${c.desc} - ${isPicked ? 'مختارة' : 'غير مختارة'}`}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter' || e.key === ' ') {
-                                    e.preventDefault();
-                                    toggleFfaPlayerCard(pIdx, c.id);
-                                  }
-                                }}
-                                onClick={() => toggleFfaPlayerCard(pIdx, c.id)}
-                                title={c.desc}
-                              >
-                                <span className="card-icon"><TacticalCardIcon id={c.id} size={22} /></span>
-                                <span className="card-name">{c.name}</span>
-                                {isPicked && <span style={{ fontSize: '0.7rem', color: player.color, fontWeight: 800 }}>✓</span>}
-                              </div>
-                            );
-                          })}
+                        <div>
+                          <div className="tactical-cards-header-bar">
+                            <span className="tactical-cards-label">اختر وسائل المساعدة:</span>
+                            <span className={`tactical-cards-quota-badge ${pickedCount === 3 ? 'ready' : ''}`}>
+                              {pickedCount} / ٣
+                            </span>
+                          </div>
+
+                          {ffaCardError?.playerIndex === pIdx && (
+                            <div
+                              role="alert"
+                              style={{
+                                color: '#dc2626',
+                                background: '#fef2f2',
+                                border: '1px solid #fca5a5',
+                                borderRadius: '8px',
+                                padding: '4px 10px',
+                                fontSize: '0.82rem',
+                                fontWeight: 700,
+                                marginBottom: '8px',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '6px'
+                              }}
+                            >
+                              <AlertCircle size={14} />
+                              <span>{ffaCardError.message}</span>
+                            </div>
+                          )}
+
+                          <div className="tactical-cards-tile-grid">
+                            {availableCards.map(c => {
+                              const isPicked = (player.cards || []).includes(c.id);
+                              const isLockedOut = !isPicked && pickedCount >= 3;
+                              return (
+                                <div
+                                  key={c.id}
+                                  className={`tactical-card-tile ${isPicked ? 'selected' : ''} ${isLockedOut ? 'locked-out' : ''}`}
+                                  role="checkbox"
+                                  aria-checked={isPicked}
+                                  tabIndex={0}
+                                  aria-label={`${c.name} - ${c.desc} - ${isPicked ? 'مختارة' : 'غير مختارة'}`}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                      e.preventDefault();
+                                      toggleFfaPlayerCard(pIdx, c.id);
+                                    }
+                                  }}
+                                  onClick={() => toggleFfaPlayerCard(pIdx, c.id)}
+                                  title={c.desc}
+                                >
+                                  {isPicked && (
+                                    <span className="tactical-card-tile-check" style={{ background: player.color }}>
+                                      ✓
+                                    </span>
+                                  )}
+                                  <span className="card-icon"><TacticalCardIcon id={c.id} size={22} /></span>
+                                  <span className="card-name">{c.name}</span>
+                                </div>
+                              );
+                            })}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
-                {/* Step 2.5: First Player Selection */}
+                {/* First Player Selection Section */}
                 <div className="ffa-starter-selection-section" style={{
                   background: missingStarterSelection ? '#fff5f5' : '#f8fafc',
                   border: missingStarterSelection ? '2px solid #ef4444' : '2px dashed #cbd5e1',
@@ -757,11 +741,14 @@ function SetupPage({ onStartGame, onBack }) {
                             cursor: 'pointer',
                             fontSize: '0.85rem',
                             fontWeight: 700,
-                            textDecoration: 'underline',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
                             marginRight: '6px'
                           }}
                         >
-                          (إعادة السحب 🎲)
+                          <RotateCcw size={13} />
+                          <span>(إعادة السحب)</span>
                         </button>
                       )}
                     </div>
@@ -797,9 +784,11 @@ function SetupPage({ onStartGame, onBack }) {
                   </div>
 
                   <div>
-                    <div className="tactical-cards-title">
-                      <span>اختر ٣ وسائل مساعدة:</span>
-                      <span style={{ color: '#dc2626' }}>({teamACards.length} / ٣)</span>
+                    <div className="tactical-cards-header-bar">
+                      <span className="tactical-cards-label">اختر وسائل المساعدة:</span>
+                      <span className={`tactical-cards-quota-badge ${teamACards.length === 3 ? 'ready' : ''}`}>
+                        {teamACards.length} / ٣
+                      </span>
                     </div>
 
                     {teamCardError?.team === 'A' && (
@@ -846,13 +835,14 @@ function SetupPage({ onStartGame, onBack }) {
                       </div>
                     )}
 
-                    <div className="tactical-cards-row">
+                    <div className="tactical-cards-tile-grid">
                       {availableCards.map(c => {
                         const isPicked = teamACards.includes(c.id);
+                        const isLockedOut = !isPicked && teamACards.length >= 3;
                         return (
                           <div
                             key={c.id}
-                            className={`tactical-card-pill ${isPicked ? 'selected' : ''}`}
+                            className={`tactical-card-tile ${isPicked ? 'selected team-a-pick' : ''} ${isLockedOut ? 'locked-out' : ''}`}
                             role="checkbox"
                             aria-checked={isPicked}
                             tabIndex={0}
@@ -866,9 +856,13 @@ function SetupPage({ onStartGame, onBack }) {
                             onClick={() => toggleTeamACard(c.id)}
                             title={c.desc}
                           >
+                            {isPicked && (
+                              <span className="tactical-card-tile-check" style={{ background: '#dc2626' }}>
+                                ✓
+                              </span>
+                            )}
                             <span className="card-icon"><TacticalCardIcon id={c.id} size={22} /></span>
                             <span className="card-name">{c.name}</span>
-                            {isPicked && <span style={{ fontSize: '0.7rem', color: '#dc2626', fontWeight: 800 }}>✓</span>}
                           </div>
                         );
                       })}
@@ -901,9 +895,11 @@ function SetupPage({ onStartGame, onBack }) {
                   </div>
 
                   <div>
-                    <div className="tactical-cards-title">
-                      <span>اختر ٣ وسائل مساعدة:</span>
-                      <span style={{ color: '#d97706' }}>({teamBCards.length} / ٣)</span>
+                    <div className="tactical-cards-header-bar">
+                      <span className="tactical-cards-label">اختر وسائل المساعدة:</span>
+                      <span className={`tactical-cards-quota-badge ${teamBCards.length === 3 ? 'ready' : ''}`}>
+                        {teamBCards.length} / ٣
+                      </span>
                     </div>
 
                     {teamCardError?.team === 'B' && (
@@ -950,13 +946,14 @@ function SetupPage({ onStartGame, onBack }) {
                       </div>
                     )}
 
-                    <div className="tactical-cards-row">
+                    <div className="tactical-cards-tile-grid">
                       {availableCards.map(c => {
                         const isPicked = teamBCards.includes(c.id);
+                        const isLockedOut = !isPicked && teamBCards.length >= 3;
                         return (
                           <div
                             key={c.id}
-                            className={`tactical-card-pill ${isPicked ? 'selected' : ''}`}
+                            className={`tactical-card-tile ${isPicked ? 'selected team-b-pick' : ''} ${isLockedOut ? 'locked-out' : ''}`}
                             role="checkbox"
                             aria-checked={isPicked}
                             tabIndex={0}
@@ -970,9 +967,13 @@ function SetupPage({ onStartGame, onBack }) {
                             onClick={() => toggleTeamBCard(c.id)}
                             title={c.desc}
                           >
+                            {isPicked && (
+                              <span className="tactical-card-tile-check" style={{ background: '#d97706' }}>
+                                ✓
+                              </span>
+                            )}
                             <span className="card-icon"><TacticalCardIcon id={c.id} size={22} /></span>
                             <span className="card-name">{c.name}</span>
-                            {isPicked && <span style={{ fontSize: '0.7rem', color: '#d97706', fontWeight: 800 }}>✓</span>}
                           </div>
                         );
                       })}
