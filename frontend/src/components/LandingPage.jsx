@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Sparkles, Zap, Play } from 'lucide-react';
+import { Play } from 'lucide-react';
 import { ALL_CATEGORIES, TACTICAL_CARDS, CARD_THEME_COLORS } from '../data/categories';
 import TacticalCardIcon from './TacticalCardIcon';
 import CategoryDetailModal from './CategoryDetailModal';
@@ -7,6 +7,12 @@ import CategoryIllustration from './CategoryIllustration';
 import HowToPlayDeck from './HowToPlayDeck';
 import Footer from './Footer';
 import LegalModal from './LegalModal';
+import stickerEagle from '../assets/stickers/eagle.svg';
+import stickerJasmine from '../assets/stickers/jasmine.webp';
+import stickerSword from '../assets/stickers/sword.webp';
+import stickerConan from '../assets/stickers/conan.webp';
+import stickerHoms from '../assets/stickers/homs.webp';
+import stickerDervish from '../assets/stickers/dervish.webp';
 
 const TACTICAL_CARD_TYPE_MAP = {
   double: { label: 'هجومية', type: 'offensive' },
@@ -30,12 +36,17 @@ function LandingPage({ onStart, onOpenRules, onOpenCards: _onOpenCards }) {
     return () => window.removeEventListener('click', handleGlobalClick);
   }, []);
 
+  const handleOpenCat = (catId) => {
+    const found = ALL_CATEGORIES.find(c => c.id === catId);
+    if (found) setActiveCategoryModal(found);
+  };
+
   const playableCategories = ALL_CATEGORIES.filter(c => !c.locked);
   const upcomingCategories = ALL_CATEGORIES.filter(c => c.locked);
 
   return (
     <div>
-      {/* Hero Section */}
+      {/* Hero Section (Seen Jeem signature curved gradient banner + Syrian Cultural Stickers) */}
       <section className="hero-banner">
         {/* Background Syrian Landmarks Skyline Silhouette */}
         <div className="hero-skyline-silhouette" aria-hidden="true">
@@ -45,22 +56,46 @@ function LandingPage({ onStart, onOpenRules, onOpenCards: _onOpenCards }) {
           </svg>
         </div>
 
+        {/* Cultural Stickers Zone - Right Side (Eagle, Sword, Jasmine) */}
+        <div className="hero-stickers-zone zone-right" aria-hidden="true">
+          <div className="standalone-sticker sticker-eagle" onClick={() => handleOpenCat('مشاهير وشخصيات سورية')} title="شعار الجمهورية العربية السورية: العقاب السوري">
+            <img src={stickerEagle} alt="العقاب السوري" className="free-sticker-img" loading="eager" decoding="async" />
+          </div>
+          <div className="standalone-sticker sticker-sword" onClick={() => handleOpenCat('جغرافيا ومعالم وآثار')} title="معالم دمشق: السيف الدمشقي">
+            <img src={stickerSword} alt="السيف الدمشقي" className="free-sticker-img" loading="eager" decoding="async" />
+          </div>
+          <div className="standalone-sticker sticker-jasmine" onClick={() => handleOpenCat('حارات دمشق وعمارة زمان')} title="أصالة دمشق: الياسمين الشامي">
+            <img src={stickerJasmine} alt="الياسمين الشامي" className="free-sticker-img" loading="eager" decoding="async" />
+          </div>
+        </div>
+
+        {/* Cultural Stickers Zone - Left Side (Conan, Homs Clock, Mevlevi Dervish) */}
+        <div className="hero-stickers-zone zone-left" aria-hidden="true">
+          <div className="standalone-sticker sticker-conan" onClick={() => handleOpenCat('سبيستون وجيل الطيبين')} title="سبيستون: المحقق كونان">
+            <img src={stickerConan} alt="المحقق كونان" className="free-sticker-img" loading="eager" decoding="async" />
+          </div>
+          <div className="standalone-sticker sticker-homs" onClick={() => handleOpenCat('جغرافيا ومعالم وآثار')} title="معالم حمص: ساعة حمص الجديدة">
+            <img src={stickerHoms} alt="ساعة حمص" className="free-sticker-img" loading="eager" decoding="async" />
+          </div>
+          <div className="standalone-sticker sticker-dervish" onClick={() => handleOpenCat('قدود وموشحات حلبية')} title="فلكلور سوري: الدرويش المولوي">
+            <img src={stickerDervish} alt="الدرويش المولوي" className="free-sticker-img" loading="eager" decoding="async" />
+          </div>
+        </div>
+
         {/* Center Content */}
         <div className="hero-center-content">
-          <div className="hero-badge">
-            <span>🇸🇾 التحدي الثقافي السوري الأول</span>
-          </div>
+          <div className="hero-stars">★ ★ ★</div>
           <h1 className="hero-logo-text">مين قدا</h1>
           <p className="hero-tagline">الجواب عليك، والتحدي علينا!</p>
           <p className="hero-subtext">
-            سهرة تفاعلية تنافسية تجمع العائلة والأصدقاء حول أصالة التراث، الدراما، الأمثال، وذكريات سوريا الخالدة.
+            أقوى لعبة أسئلة وتحدي سورية • ٦ فئات أصيلة، و ٣ وسائل مساعدة تقلب الموازين.
           </p>
 
-          {/* Prominent Center Hero Single CTA */}
+          {/* Prominent High-Contrast Red CTA */}
           <div className="hero-cta-action">
-            <button className="landing-primary-cta" onClick={onStart}>
-              <Play size={20} fill="currentColor" />
-              <span className="hero-btn-text">إنشاء مباراة جديدة</span>
+            <button className="hero-start-btn" onClick={onStart}>
+              <span className="hero-btn-icon">+</span>
+              <span className="hero-btn-text">إنشاء لعبة</span>
             </button>
           </div>
         </div>
@@ -70,10 +105,6 @@ function LandingPage({ onStart, onOpenRules, onOpenCards: _onOpenCards }) {
       <main className="main-wrapper">
         {/* Syrian Categories Section */}
         <div className="section-header">
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: 'var(--brand-primary)', fontWeight: 800, fontSize: '0.95rem', marginBottom: '8px' }}>
-            <Sparkles size={16} />
-            <span>الفئات النشطة</span>
-          </div>
           <h2 className="section-title">فئات التحدي السورية</h2>
           <p className="section-subtitle">٦ فئات أصيلة مليئة بالأسئلة المشوقة جاهزة للمنافسة والتحدي الآن</p>
         </div>
@@ -134,16 +165,12 @@ function LandingPage({ onStart, onOpenRules, onOpenCards: _onOpenCards }) {
         {/* Upcoming Categories Shelf */}
         <section className="upcoming-categories-section">
           <div className="upcoming-categories-header">
-            <div className="upcoming-badge">
-              <span>قريباً في التحديثات القادمة</span>
-            </div>
             <h3 className="upcoming-title">فئات إضافية قيد الإعداد والتوثيق</h3>
             <p className="upcoming-subtitle">٧ فئات تراثية وثقافية نوعية يجري تدقيق أسئلتها لتنضم إلى بنك الأسئلة قريباً</p>
           </div>
           <div className="upcoming-categories-scroll">
             {upcomingCategories.map((cat) => (
               <div key={cat.id} className="upcoming-category-chip">
-                <span className="upcoming-chip-icon">{cat.icon || '✨'}</span>
                 <span className="upcoming-chip-title">{cat.title}</span>
                 <span className="upcoming-chip-tag">قريباً</span>
               </div>
@@ -167,27 +194,10 @@ function LandingPage({ onStart, onOpenRules, onOpenCards: _onOpenCards }) {
 
         {/* Tactical Cards Guide Section (دليل وسائل المساعدة) */}
         <section id="tactical-cards-section" className="tactical-cards-showcase-section">
-          <div style={{ textAlign: 'center', maxWidth: '680px', margin: '0 auto 36px' }}>
-            <div style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              background: 'var(--brand-primary-subtle)',
-              color: 'var(--brand-primary)',
-              padding: '6px 16px',
-              borderRadius: '9999px',
-              fontSize: '0.9rem',
-              fontWeight: 800,
-              marginBottom: '12px'
-            }}>
-              <Zap size={16} />
-              <span>وسائل المساعدة التكتيكية</span>
-            </div>
-            <h2 style={{ fontSize: '2.1rem', fontWeight: 900, color: 'var(--text-primary)', marginBottom: '10px' }}>
-              دليل أسلحة الحسم التكتيكية
-            </h2>
-            <p style={{ color: 'var(--text-secondary)', fontSize: '1.05rem', lineHeight: 1.6 }}>
-              قبل بدء المباراة، يختار كل فريق ٣ وسائل مساعدة من بين هذه الوسائل الثمانية، لاستخدامها بذكاء في اللحظات الحاسمة:
+          <div className="section-header" style={{ marginBottom: '36px' }}>
+            <h2 className="section-title">دليل وسائل المساعدة</h2>
+            <p className="section-subtitle">
+              قبل بدء المباراة، يختار كل فريق ٣ وسائل مساعدة من بين هذه الوسائل الثمانية، لاستخدامها في اللحظات الحاسمة:
             </p>
           </div>
 
@@ -235,11 +245,12 @@ function LandingPage({ onStart, onOpenRules, onOpenCards: _onOpenCards }) {
           {/* Bottom Action inside section */}
           <div style={{ textAlign: 'center', marginTop: '36px' }}>
             <button 
-              className="landing-primary-cta" 
+              className="hero-start-btn" 
               onClick={onStart}
+              style={{ padding: '14px 44px', fontSize: '1.15rem' }}
             >
-              <Play size={18} fill="currentColor" />
-              <span>اختر وسائل المساعدة وابدأ اللعب</span>
+              <span className="hero-btn-icon">+</span>
+              <span className="hero-btn-text">اختر وسائل المساعدة وابدأ اللعب</span>
             </button>
           </div>
         </section>

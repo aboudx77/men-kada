@@ -322,7 +322,7 @@ export function HowToPlayDeck({ onStart }) {
                       }}
                     >
                       <Play size={18} fill="currentColor" />
-                      <span>ابدأ اللعب الآن 🚀</span>
+                      <span>ابدأ اللعب الآن</span>
                     </button>
                   )}
 
