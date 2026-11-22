@@ -29,6 +29,7 @@ import {
   activateFfaSessionCard,
   updateFfaQuestionTiming
 } from '../features/game/logic/ffaSessionModel';
+import { sanitizeSecureMediaUrl } from '../utils/security';
 import { FFA_QUESTION_PHASES, FFA_TIMERS } from '../features/game/logic/ffaQuestionLifecycle';
 
 export function QuestionModal({
@@ -53,7 +54,8 @@ export function QuestionModal({
     : (swappedQuestion || question);
 
   const targetMediaQuestion = currentQuestion || question;
-  const mediaUrl = targetMediaQuestion?.media_url || question?.media_url;
+  const rawMediaUrl = targetMediaQuestion?.media_url || question?.media_url;
+  const mediaUrl = sanitizeSecureMediaUrl(rawMediaUrl);
   const mediaType = targetMediaQuestion?.media_type || question?.media_type;
   const hasValidMedia = Boolean(mediaUrl && ['image', 'audio', 'video'].includes(mediaType));
 
@@ -666,28 +668,28 @@ export function QuestionModal({
             </div>
           ) : (
             <>
-              {(currentQuestion?.image_url || currentQuestion?.image) && (
+              {Boolean(sanitizeSecureMediaUrl(currentQuestion?.image_url || currentQuestion?.image)) && (
                 <div className="arena-media-container">
                   <img
-                    src={currentQuestion.image_url || currentQuestion.image}
+                    src={sanitizeSecureMediaUrl(currentQuestion.image_url || currentQuestion.image)}
                     alt="وسائط السؤال"
                     className="arena-media-img"
                   />
                 </div>
               )}
-              {(currentQuestion?.video_url || currentQuestion?.video) && (
+              {Boolean(sanitizeSecureMediaUrl(currentQuestion?.video_url || currentQuestion?.video)) && (
                 <div className="arena-media-container">
                   <video
-                    src={currentQuestion.video_url || currentQuestion.video}
+                    src={sanitizeSecureMediaUrl(currentQuestion.video_url || currentQuestion.video)}
                     controls
                     className="arena-media-video"
                   />
                 </div>
               )}
-              {(currentQuestion?.audio_url || currentQuestion?.audio) && (
+              {Boolean(sanitizeSecureMediaUrl(currentQuestion?.audio_url || currentQuestion?.audio)) && (
                 <div className="arena-media-container audio">
                   <audio
-                    src={currentQuestion.audio_url || currentQuestion.audio}
+                    src={sanitizeSecureMediaUrl(currentQuestion.audio_url || currentQuestion.audio)}
                     controls
                     className="arena-media-audio"
                   />

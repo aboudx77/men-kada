@@ -40,6 +40,10 @@ import {
   isUniqueViolation,
   fetchAllQuestionsForDuplicateCheck,
   DEDUP_FETCH_PAGE_SIZE,
+  isValidSecureMediaUrl,
+  parseJsonRequestBody,
+  validateQuestionInput,
+  QUESTION_FIELD_LIMITS,
 } from "./index.ts";
 import {
   levenshteinDistance,
@@ -3002,6 +3006,96 @@ Deno.test("Phase 2B Bulk Import: Preserves batch size limit (rejects > 200 items
   assertEquals(json.success, false);
   assert(json.error.includes("200"));
 });
+
+// =============================================================================
+// Phase 3 Hardening Tests: Media URLs, Payload Sizes & Input Bounds
+// =============================================================================
+
+Deno.test("Phase 3 - Media URL Validation: Rejects dangerous protocols and unencrypted URLs", () => {
+  // Dangerous protocols
+  assert(!isValidSecureMediaUrl("javascript:alert(1)"), "javascript: must be rejected");
+  assert(!isValidSecureMediaUrl("data:text/html;base64,PHNjcmlwdD4="), "data: must be rejected");
+  assert(!isValidSecureMediaUrl("vbscript:msgbox"), "vbscript: must be rejected");
+  assert(!isValidSecureMediaUrl("file:///etc/passwd"), "file: must be rejected");
+  assert(!isValidSecureMediaUrl("blob:https://example.com/uuid"), "blob: must be rejected");
+  assert(!isValidSecureMediaUrl("//evil.com/exploit.jpg"), "protocol-relative must be rejected");
+  assert(!isValidSecureMediaUrl("http://insecure.com/pic.jpg"), "http: must be rejected");
+
+  // Path traversal in local paths
+  assert(!isValidSecureMediaUrl("/media/../../../etc/passwd"), "Path traversal in local path must be rejected");
+  assert(!isValidSecureMediaUrl("/media\\windows\\system32"), "Backslashes must be rejected");
+
+  // Valid secure inputs
+  assert(isValidSecureMediaUrl("https://example.com/image.webp"), "Valid HTTPS image URL must be accepted");
+  assert(isValidSecureMediaUrl("https://cdn.menkada.sy/audio/test.mp3"), "Valid HTTPS audio URL must be accepted");
+  assert(isValidSecureMediaUrl("/images/proverbs/test.webp"), "Safe local root-relative path must be accepted");
+});
+
+Deno.test("Phase 3 - Payload Size Guard: Rejects oversized body (>2MB) with 413 Payload Too Large", async () => {
+  const mockDb = createMockSupabaseForDuplicateTests([]);
+  const validAdminToken = await createTestJwt();
+  // Generate a mock request exceeding 2MB
+  const largePadding = "A".repeat(2.1 * 1024 * 1024);
+  const largeBody = JSON.stringify({ padding: largePadding });
+
+  const req = new Request("https://api.test/functions/v1/admin-questions", {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${validAdminToken}`,
+      "Content-Type": "application/json",
+    },
+    body: largeBody,
+  });
+
+  const res = await handleAdminQuestions(req, {
+    env: DEFAULT_TEST_ENV,
+    authOptions: { jwks: testJwks },
+    supabaseClient: mockDb as any,
+  });
+
+  assertEquals(res.status, 413, "Oversized payload must return 413");
+  const json = await res.json();
+  assertEquals(json.success, false);
+  assert(json.error.includes("2 ميجابايت"));
+});
+
+Deno.test("Phase 3 - Question Bounds: Rejects fields exceeding maximum allowed character lengths", () => {
+  const baseValid = {
+    category: "مشاهير وشخصيات سورية",
+    points: 200,
+    question_text: "من هو الشاعر السوري نزار قباني؟",
+    approved_answer: "نزار قباني",
+  };
+
+  // 1. Question text > 500 chars
+  const longQuestion = {
+    ...baseValid,
+    question_text: "أ".repeat(501),
+  };
+  const val1 = validateQuestionInput(longQuestion);
+  assert(!val1.valid, "Question text > 500 chars must be invalid");
+  assert(val1.error?.includes("500"));
+
+  // 2. Approved answer > 300 chars
+  const longAnswer = {
+    ...baseValid,
+    approved_answer: "إ".repeat(301),
+  };
+  const val2 = validateQuestionInput(longAnswer);
+  assert(!val2.valid, "Approved answer > 300 chars must be invalid");
+  assert(val2.error?.includes("300"));
+
+  // 3. Media URL with unsafe protocol
+  const badMedia = {
+    ...baseValid,
+    media_type: "image",
+    media_url: "javascript:alert('xss')",
+  };
+  const val3 = validateQuestionInput(badMedia);
+  assert(!val3.valid, "Unsafe media URL must be rejected");
+  assert(val3.error?.includes("غير آمن"));
+});
+
 
 
 

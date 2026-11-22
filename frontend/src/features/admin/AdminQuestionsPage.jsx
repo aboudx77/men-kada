@@ -33,6 +33,7 @@ import {
   canSubmitCSVImport,
   ALLOWED_POINT_VALUES
 } from './csvParser.js';
+import { sanitizeSecureMediaUrl } from '../../utils/security.js';
 import {
   fetchAdminQuestions,
   fetchQuestionBankSummary,
@@ -242,13 +243,9 @@ export function AdminQuestionsPage({ onBack, hasClerk }) {
       if (!trimmedUrl) {
         errors.media_url = 'رابط الوسائط مطلوب عند اختيار نوع وسائط.';
       } else {
-        try {
-          const parsed = new URL(trimmedUrl);
-          if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-            errors.media_url = 'يجب أن يبدأ رابط الوسائط بـ http:// أو https://.';
-          }
-        } catch {
-          errors.media_url = 'رابط الوسائط غير صالح.';
+        const sanitized = sanitizeSecureMediaUrl(trimmedUrl);
+        if (!sanitized) {
+          errors.media_url = 'رابط الوسائط غير آمن أو غير صالح. يجب أن يبدأ بـ https:// أو مسار محلي آمن.';
         }
       }
     }
@@ -317,6 +314,19 @@ export function AdminQuestionsPage({ onBack, hasClerk }) {
   const handleFileChange = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+
+    if (!file.name.toLowerCase().endsWith('.csv')) {
+      showToast('نوع الملف غير مدعوم. يرجى اختيار ملف بتنسيق CSV.', 'error');
+      e.target.value = '';
+      return;
+    }
+
+    const MAX_CSV_SIZE = 2 * 1024 * 1024; // 2MB
+    if (file.size > MAX_CSV_SIZE) {
+      showToast('حجم ملف الـ CSV كبير جداً (الحد الأقصى 2 ميجابايت).', 'error');
+      e.target.value = '';
+      return;
+    }
 
     setSelectedFileName(file.name);
     setServerImportResult(null);
@@ -1336,28 +1346,28 @@ export function AdminQuestionsPage({ onBack, hasClerk }) {
                       </div>
                     ) : (
                       <>
-                        {formData.media_type === 'image' && (
+                        {formData.media_type === 'image' && Boolean(sanitizeSecureMediaUrl(formData.media_url)) && (
                           <img
-                            src={formData.media_url}
+                            src={sanitizeSecureMediaUrl(formData.media_url)}
                             alt="معاينة"
                             className="max-h-36 rounded-md object-contain border border-slate-700 mx-auto"
                             onError={() => setMediaLoadError(true)}
                             style={{ maxHeight: '9rem', maxWidth: '100%', borderRadius: '6px', margin: '0 auto', display: 'block' }}
                           />
                         )}
-                        {formData.media_type === 'audio' && (
+                        {formData.media_type === 'audio' && Boolean(sanitizeSecureMediaUrl(formData.media_url)) && (
                           <audio
                             controls
-                            src={formData.media_url}
+                            src={sanitizeSecureMediaUrl(formData.media_url)}
                             className="w-full max-w-sm mx-auto mt-2"
                             onError={() => setMediaLoadError(true)}
                             style={{ width: '100%', maxWidth: '380px', margin: '8px auto 0', display: 'block' }}
                           />
                         )}
-                        {formData.media_type === 'video' && (
+                        {formData.media_type === 'video' && Boolean(sanitizeSecureMediaUrl(formData.media_url)) && (
                           <video
                             controls
-                            src={formData.media_url}
+                            src={sanitizeSecureMediaUrl(formData.media_url)}
                             className="max-h-36 rounded-md border border-slate-700 mx-auto mt-2"
                             onError={() => setMediaLoadError(true)}
                             style={{ maxHeight: '9rem', maxWidth: '100%', borderRadius: '6px', margin: '8px auto 0', display: 'block' }}

@@ -337,6 +337,10 @@ export function validateTeamSetup({ teamA, teamB, cardsA, cardsB, selectedCatego
   if (!cleanTeamA || !cleanTeamB) {
     return { valid: false, error: 'يرجى إدخال اسم صحيح لكل فريق!' };
   }
+  const MAX_NAME_LENGTH = 40;
+  if (cleanTeamA.length > MAX_NAME_LENGTH || cleanTeamB.length > MAX_NAME_LENGTH) {
+    return { valid: false, error: `اسم الفريق طويل جداً (الحد الأقصى ${MAX_NAME_LENGTH} حرفاً)!` };
+  }
   if (cleanTeamA === cleanTeamB) {
     return { valid: false, error: 'يرجى اختيار اسم مختلف لكل فريق (لا يمكن تكرار نفس الاسم للفريقين)!' };
   }
@@ -370,6 +374,14 @@ export function validateFfaSetup({ players, playerCount, firstPlayerSelectionMet
   });
   if (emptyIndices.length > 0) {
     return { valid: false, error: 'يرجى إدخال اسم لكل لاعب!', invalidPlayerIndices: emptyIndices };
+  }
+  const MAX_NAME_LENGTH = 40;
+  const longIndices = [];
+  activePlayers.forEach((p, idx) => {
+    if (p.name && p.name.trim().length > MAX_NAME_LENGTH) longIndices.push(idx);
+  });
+  if (longIndices.length > 0) {
+    return { valid: false, error: `اسم اللاعب طويل جداً (الحد الأقصى ${MAX_NAME_LENGTH} حرفاً)!`, invalidPlayerIndices: longIndices };
   }
   const playerNames = activePlayers.map(p => p.name.trim());
   const uniqueNames = new Set(playerNames);

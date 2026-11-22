@@ -59,12 +59,95 @@ export const VALID_CATEGORIES = Object.freeze([
 
 
 
-function isValidHttpUrl(str: string): boolean {
+export const MAX_PAYLOAD_BYTES = 2 * 1024 * 1024; // 2MB
+
+export const QUESTION_FIELD_LIMITS = Object.freeze({
+  QUESTION_TEXT_MAX: 500,
+  APPROVED_ANSWER_MAX: 300,
+  HINT_MAX: 300,
+  AI_HINT_MAX: 300,
+  MEDIA_URL_MAX: 1000,
+});
+
+/**
+ * Validates that a media URL is secure and safe for rendering in <img>, <audio>, or <video>.
+ * - Rejects dangerous pseudo-protocols: javascript:, data:, vbscript:, file:, blob:.
+ * - Rejects protocol-relative URLs (//example.com).
+ * - Allows local root-relative paths (/images/...), strictly forbidding path traversal (..) and backslashes.
+ * - Allows absolute URLs ONLY with https: protocol.
+ */
+export function isValidSecureMediaUrl(str: string): boolean {
+  if (typeof str !== "string") return false;
+  const trimmed = str.trim();
+  if (!trimmed || trimmed.length > QUESTION_FIELD_LIMITS.MEDIA_URL_MAX) return false;
+
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.startsWith("javascript:") ||
+    lower.startsWith("data:") ||
+    lower.startsWith("vbscript:") ||
+    lower.startsWith("file:") ||
+    lower.startsWith("blob:")
+  ) {
+    return false;
+  }
+
+  if (trimmed.startsWith("//")) {
+    return false;
+  }
+
+  // Safe root-relative path
+  if (trimmed.startsWith("/")) {
+    if (trimmed.includes("..") || trimmed.includes("\\")) {
+      return false;
+    }
+    return /^\/[a-zA-Z0-9_\-./%?&=#+@]+$/.test(trimmed);
+  }
+
   try {
-    const url = new URL(str);
-    return url.protocol === "http:" || url.protocol === "https:";
+    const url = new URL(trimmed);
+    return url.protocol === "https:";
   } catch {
     return false;
+  }
+}
+
+/**
+ * Strips non-printable ASCII control characters.
+ */
+function stripControlChars(str: string): string {
+  return str.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "").trim();
+}
+
+/**
+ * Safely parses the request body, strictly enforcing maximum payload byte size on the server.
+ */
+export async function parseJsonRequestBody(
+  req: Request
+): Promise<{ ok: true; data: any } | { ok: false; status: number; error: string }> {
+  const contentLength = req.headers.get("content-length");
+  if (contentLength) {
+    const parsedLen = parseInt(contentLength, 10);
+    if (!isNaN(parsedLen) && parsedLen > MAX_PAYLOAD_BYTES) {
+      return { ok: false, status: 413, error: "حجم الطلب كبير جداً (الحد الأقصى 2 ميجابايت)." };
+    }
+  }
+
+  const rawText = await req.text().catch(() => null);
+  if (!rawText || rawText.trim() === "") {
+    return { ok: false, status: 400, error: "جسم الطلب (Request body) فارغ أو غير صالح." };
+  }
+
+  const byteLength = new TextEncoder().encode(rawText).length;
+  if (byteLength > MAX_PAYLOAD_BYTES) {
+    return { ok: false, status: 413, error: "حجم الطلب كبير جداً (الحد الأقصى 2 ميجابايت)." };
+  }
+
+  try {
+    const data = JSON.parse(rawText);
+    return { ok: true, data };
+  } catch {
+    return { ok: false, status: 400, error: "صيغة الطلب غير صالحة. يجب أن يكون JSON سليم." };
   }
 }
 
@@ -76,23 +159,35 @@ export function validateQuestionInput(input: any): { valid: boolean; error?: str
     return { valid: false, error: "Invalid request payload. Must be a JSON object." };
   }
 
-  const category = typeof input.category === "string" ? input.category.trim() : "";
+  const category = typeof input.category === "string" ? stripControlChars(input.category) : "";
   const points = Number(input.points);
-  const question_text = typeof input.question_text === "string" 
-    ? input.question_text.trim() 
-    : (typeof input.question === "string" ? input.question.trim() : "");
-  const approved_answer = typeof input.approved_answer === "string" 
-    ? input.approved_answer.trim() 
-    : (typeof input.answer === "string" ? input.answer.trim() : "");
-  const hint = typeof input.hint === "string" ? input.hint.trim() : "";
-  const ai_hint = typeof input.ai_hint === "string" ? input.ai_hint.trim() : "";
+  const question_text = stripControlChars(typeof input.question_text === "string" 
+    ? input.question_text 
+    : (typeof input.question === "string" ? input.question : ""));
+  const approved_answer = stripControlChars(typeof input.approved_answer === "string" 
+    ? input.approved_answer 
+    : (typeof input.answer === "string" ? input.answer : ""));
+  const hint = stripControlChars(typeof input.hint === "string" ? input.hint : "");
+  const ai_hint = stripControlChars(typeof input.ai_hint === "string" ? input.ai_hint : "");
 
   if (!category) return { valid: false, error: "حقل الفئة (category) مطلوب." };
   if (!VALID_CATEGORIES.includes(category)) {
     return { valid: false, error: `الفئة "${category}" غير معروفة في قائمة فئات اللعبة المعتمدة.` };
   }
   if (!question_text) return { valid: false, error: "حقل نص السؤال (question_text) مطلوب." };
+  if (question_text.length > QUESTION_FIELD_LIMITS.QUESTION_TEXT_MAX) {
+    return { valid: false, error: `نص السؤال طويل جداً (الحد الأقصى ${QUESTION_FIELD_LIMITS.QUESTION_TEXT_MAX} حرف).` };
+  }
   if (!approved_answer) return { valid: false, error: "حقل الإجابة المعتمدة (approved_answer) مطلوب." };
+  if (approved_answer.length > QUESTION_FIELD_LIMITS.APPROVED_ANSWER_MAX) {
+    return { valid: false, error: `الإجابة المعتمدة طويلة جداً (الحد الأقصى ${QUESTION_FIELD_LIMITS.APPROVED_ANSWER_MAX} حرف).` };
+  }
+  if (hint.length > QUESTION_FIELD_LIMITS.HINT_MAX) {
+    return { valid: false, error: `التلميح طويل جداً (الحد الأقصى ${QUESTION_FIELD_LIMITS.HINT_MAX} حرف).` };
+  }
+  if (ai_hint.length > QUESTION_FIELD_LIMITS.AI_HINT_MAX) {
+    return { valid: false, error: `تلميح الذكاء الاصطناعي طويل جداً (الحد الأقصى ${QUESTION_FIELD_LIMITS.AI_HINT_MAX} حرف).` };
+  }
   if (!ALLOWED_POINTS.includes(points)) {
     return { valid: false, error: `قيمة النقاط (${points}) غير صالحة. القيم المسموحة: ${ALLOWED_POINTS.join("، ")}.` };
   }
@@ -117,8 +212,8 @@ export function validateQuestionInput(input: any): { valid: boolean; error?: str
     if (!rawUrl) {
       return { valid: false, error: "رابط الوسائط مطلوب عند اختيار نوع وسائط." };
     }
-    if (!isValidHttpUrl(rawUrl)) {
-      return { valid: false, error: "رابط الوسائط غير صالح. يجب أن يبدأ بـ http:// أو https://." };
+    if (!isValidSecureMediaUrl(rawUrl)) {
+      return { valid: false, error: "رابط الوسائط غير آمن أو غير صالح. يجب أن يبدأ بـ https:// أو مسار محلي آمن، ولا يمكن استخدام بروتوكولات خطرة مثل javascript: أو data:." };
     }
     media_url = rawUrl;
   } else {
@@ -510,8 +605,9 @@ export async function handleAdminQuestions(
     // POST: Bulk Import or Single Question Creation
     // =========================================================================
     if (req.method === "POST") {
-      const body = await req.json().catch(() => null);
-      if (!body) return errorResponse("جسم الطلب (Request body) فارغ أو غير صالح.", 400);
+      const parsedBody = await parseJsonRequestBody(req);
+      if (!parsedBody.ok) return errorResponse(parsedBody.error, parsedBody.status);
+      const body = parsedBody.data;
 
       // Branch A: Bulk Import
       if (isImportRoute || Array.isArray(body.questions)) {
@@ -747,8 +843,9 @@ export async function handleAdminQuestions(
     // PUT: Update an existing question by ID
     // =========================================================================
     if (req.method === "PUT") {
-      const body = await req.json().catch(() => null);
-      if (!body) return errorResponse("جسم الطلب فارغ.", 400);
+      const parsedBody = await parseJsonRequestBody(req);
+      if (!parsedBody.ok) return errorResponse(parsedBody.error, parsedBody.status);
+      const body = parsedBody.data;
 
       const targetId = questionId || parseInt(String(body.id), 10);
       if (!targetId || isNaN(targetId)) {
@@ -820,8 +917,10 @@ export async function handleAdminQuestions(
     if (req.method === "DELETE") {
       let targetId = questionId;
       if (!targetId) {
-        const body = await req.json().catch(() => null);
-        if (body?.id) targetId = parseInt(String(body.id), 10);
+        const parsedBody = await parseJsonRequestBody(req);
+        if (parsedBody.ok && parsedBody.data?.id) {
+          targetId = parseInt(String(parsedBody.data.id), 10);
+        }
       }
 
       if (!targetId || isNaN(targetId)) {

@@ -8,6 +8,7 @@ import {
   generateCSVTemplate,
   formatServerConflictDetail,
   canSubmitCSVImport,
+  sanitizeCSVCellForExport,
   MAX_IMPORT_BATCH_SIZE
 } from '../features/admin/csvParser.js';
 
@@ -356,4 +357,22 @@ test('Phase 2C — 8. Preserves 200 questions limit, categories, and allowed poi
   assert.equal(resCat.invalidRows.length, 1);
   assert.ok(resCat.invalidRows[0].errors.some(e => e.includes('غير معروفة')));
 });
+
+test('Phase 3 Security: CSV Formula Injection (DDE) prevention on export & import', () => {
+  // 1. Export cell escaping: prefixes formula triggers with single quote
+  assert.equal(sanitizeCSVCellForExport('=1+1'), "'=1+1");
+  assert.equal(sanitizeCSVCellForExport('+cmd|'), "'+cmd|");
+  assert.equal(sanitizeCSVCellForExport('-SUM(A1:A10)'), "'-SUM(A1:A10)");
+  assert.equal(sanitizeCSVCellForExport('@calc'), "'@calc");
+  assert.equal(sanitizeCSVCellForExport('\tcmd'), "'\tcmd");
+  assert.equal(sanitizeCSVCellForExport('نص سليم'), 'نص سليم');
+
+  // 2. Import parser stripping: strips dangerous leading formula triggers
+  const maliciousCSV = 'category,points,question_text,approved_answer\n"مشاهير وشخصيات سورية",200,"=cmd|/C calc","@1234"';
+  const parsed = parseRawCSV(maliciousCSV);
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[1][2], 'cmd|/C calc');
+  assert.equal(parsed[1][3], '1234');
+});
+
 

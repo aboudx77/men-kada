@@ -36,8 +36,41 @@ export function normalizeArabicText(str = '') {
 }
 
 /**
+ * Sanitizes a CSV cell value to neutralize spreadsheet formula injection (DDE / CSV Injection).
+ * Prefixes cells beginning with =, +, -, @, \t, or \r with a single quote (')
+ * so spreadsheet applications treat them strictly as plain text.
+ * 
+ * @param {unknown} val
+ * @returns {string}
+ */
+export function sanitizeCSVCellForExport(val = '') {
+  if (val === null || val === undefined) return '';
+  const str = String(val);
+  if (/^[=+\-@\t\r]/.test(str)) {
+    return `'${str}`;
+  }
+  return str;
+}
+
+/**
+ * Strips dangerous formula injection prefix characters from parsed CSV cell content.
+ * 
+ * @param {string} cell
+ * @returns {string}
+ */
+export function sanitizeParsedCSVCell(cell = '') {
+  if (typeof cell !== 'string') return '';
+  const trimmed = cell.trim();
+  if (/^[=+\t\r@]/.test(trimmed)) {
+    return trimmed.replace(/^[=+\t\r@]+/, '').trim();
+  }
+  return trimmed;
+}
+
+/**
  * Parses raw CSV string into a 2D array of strings.
  * Correctly parses quotes, escaped quotes (""), commas inside quotes, and multiline cells.
+ * Sanitizes cell values against formula injection.
  * 
  * @param {string} text Raw CSV content
  * @returns {string[][]} Array of row tokens
@@ -88,11 +121,11 @@ export function parseRawCSV(text = '') {
       if (char === '"') {
         insideQuotes = true;
       } else if (char === ',') {
-        currentRow.push(currentCell.trim());
+        currentRow.push(sanitizeParsedCSVCell(currentCell));
         currentCell = '';
       } else if (char === '\r') {
         if (nextChar === '\n') i++; // Handle CRLF
-        currentRow.push(currentCell.trim());
+        currentRow.push(sanitizeParsedCSVCell(currentCell));
         currentRow.lineNumber = rowStartLine;
         rows.push(currentRow);
         currentRow = [];
@@ -100,7 +133,7 @@ export function parseRawCSV(text = '') {
         currentLineNumber++;
         rowStartLine = currentLineNumber;
       } else if (char === '\n') {
-        currentRow.push(currentCell.trim());
+        currentRow.push(sanitizeParsedCSVCell(currentCell));
         currentRow.lineNumber = rowStartLine;
         rows.push(currentRow);
         currentRow = [];
@@ -115,7 +148,7 @@ export function parseRawCSV(text = '') {
 
   // Push final cell and row if non-empty
   if (currentCell.length > 0 || currentRow.length > 0) {
-    currentRow.push(currentCell.trim());
+    currentRow.push(sanitizeParsedCSVCell(currentCell));
     currentRow.lineNumber = rowStartLine;
     rows.push(currentRow);
   }

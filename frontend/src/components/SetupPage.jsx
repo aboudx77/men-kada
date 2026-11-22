@@ -497,6 +497,7 @@ function SetupPage({ onStartGame, onBack }) {
                 className="pill-input"
                 placeholder="اسم اللعبة"
                 value={gameName}
+                maxLength={60}
                 onChange={(e) => setGameName(e.target.value)}
                 required
               />
@@ -559,6 +560,7 @@ function SetupPage({ onStartGame, onBack }) {
                           type="text"
                           className="pill-input"
                           value={player.name}
+                          maxLength={40}
                           onChange={(e) => handleFfaPlayerNameChange(pIdx, e.target.value)}
                           placeholder={`اسم اللاعب ${pIdx + 1}`}
                           style={invalidPlayerIndices.includes(pIdx) ? { borderColor: '#ef4444', background: '#fef2f2' } : {}}
@@ -787,6 +789,7 @@ function SetupPage({ onStartGame, onBack }) {
                       type="text"
                       className="pill-input"
                       value={teamAName}
+                      maxLength={40}
                       onChange={(e) => setTeamAName(e.target.value)}
                       placeholder="اسم الفريق الأول"
                       required
@@ -890,6 +893,7 @@ function SetupPage({ onStartGame, onBack }) {
                       type="text"
                       className="pill-input"
                       value={teamBName}
+                      maxLength={40}
                       onChange={(e) => setTeamBName(e.target.value)}
                       placeholder="اسم الفريق الثاني"
                       required

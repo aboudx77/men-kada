@@ -104,10 +104,15 @@ const migrationSql1 = fs.readFileSync(migrationPath1, 'utf8');
 const migrationPath2 = path.resolve('supabase/migrations/20261023_secure_match_questions_rpc.sql');
 const migrationSql2 = fs.readFileSync(migrationPath2, 'utf8');
 
+const migrationPath3 = path.resolve('supabase/migrations/20261024_secure_session_input_bounds.sql');
+const migrationSql3 = fs.readFileSync(migrationPath3, 'utf8');
+
 console.log(`${CYAN}Applying migration: 20261019_secure_game_sessions_backend.sql...${RESET}`);
 await db.exec(migrationSql1);
 console.log(`${CYAN}Applying migration: 20261023_secure_match_questions_rpc.sql...${RESET}`);
 await db.exec(migrationSql2);
+console.log(`${CYAN}Applying migration: 20261024_secure_session_input_bounds.sql...${RESET}`);
+await db.exec(migrationSql3);
 console.log(`${GREEN}Migrations applied successfully to real PostgreSQL schema!${RESET}\n`);
 
 // ------------------------------------------------------------------------------
@@ -697,6 +702,34 @@ await test('Sensitive Action: SYNC_STATE bounds validation and non-host rejectio
     assert(e.message.includes('Malformed team_a_score in SYNC_STATE'), 'Malformed score');
   }
   assert(malformedScoreCaught, 'Malformed score string must be rejected');
+});
+
+await test('Phase 3 Hardening: create_secure_game_session rejects team names exceeding 50 characters', async () => {
+  const longName = 'ف'.repeat(51);
+  let threw = false;
+  try {
+    await db.query(`SELECT create_secure_game_session($1, 'فريق بردى') as res;`, [longName]);
+  } catch (err: any) {
+    threw = true;
+    assert(err.message.includes('50 characters'), 'Must mention 50 characters limit');
+  }
+  assert(threw, 'Must throw when Team A name exceeds 50 chars');
+
+  let threwB = false;
+  try {
+    await db.query(`SELECT create_secure_game_session('فريق قاسيون', $1) as res;`, [longName]);
+  } catch (err: any) {
+    threwB = true;
+    assert(err.message.includes('50 characters'), 'Must mention 50 characters limit');
+  }
+  assert(threwB, 'Must throw when Team B name exceeds 50 chars');
+});
+
+await test('Phase 3 Hardening: create_secure_game_session strips ASCII control characters from team names', async () => {
+  const contaminatedName = 'فريق\x08 قاسيون\x1F';
+  const res = await db.query(`SELECT create_secure_game_session($1, 'فريق بردى') as res;`, [contaminatedName]);
+  const session = res.rows[0].res.session;
+  assert(session.team_a_name === 'فريق قاسيون', 'Must strip control characters from team name');
 });
 
 await test('Rollback Verification: Migration rollback drops functions & secrets cleanly without deleting game_sessions table', async () => {

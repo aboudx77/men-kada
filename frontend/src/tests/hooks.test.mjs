@@ -196,4 +196,63 @@ test('Question Bank RPC: Gracefully falls back to direct table query when RPC re
   assert.equal(res.data[0].answer, 'كباب بكرز');
 });
 
+// ============================================================================
+// Phase 3 Hardening: Media URL Sanitization & Input Bounds Tests
+// ============================================================================
+const { sanitizeSecureMediaUrl } = await import('../utils/security.js');
+const { validateTeamSetup, validateFfaSetup } = await import('../features/game/logic/gameRules.js');
+
+test('Phase 3 - Media URL Sanitizer: Blocks dangerous schemes and path traversal while allowing HTTPS & safe local paths', () => {
+  // Dangerous schemes
+  assert.equal(sanitizeSecureMediaUrl('javascript:alert(1)'), null);
+  assert.equal(sanitizeSecureMediaUrl('data:text/html;base64,PHNjcmlwdD4='), null);
+  assert.equal(sanitizeSecureMediaUrl('vbscript:msgbox'), null);
+  assert.equal(sanitizeSecureMediaUrl('file:///etc/passwd'), null);
+  assert.equal(sanitizeSecureMediaUrl('blob:https://evil.com'), null);
+  assert.equal(sanitizeSecureMediaUrl('//evil.com/xss.jpg'), null);
+  assert.equal(sanitizeSecureMediaUrl('http://insecure.com/x.jpg'), null);
+
+  // Path traversal in local paths
+  assert.equal(sanitizeSecureMediaUrl('/media/../../../secret.txt'), null);
+  assert.equal(sanitizeSecureMediaUrl('/media\\windows'), null);
+
+  // Valid secure URLs
+  assert.equal(sanitizeSecureMediaUrl('https://example.com/image.webp'), 'https://example.com/image.webp');
+  assert.equal(sanitizeSecureMediaUrl('/images/proverb.webp'), '/images/proverb.webp');
+  assert.equal(sanitizeSecureMediaUrl('/assets/audio.mp3'), '/assets/audio.mp3');
+  assert.equal(sanitizeSecureMediaUrl(null), null);
+  assert.equal(sanitizeSecureMediaUrl(''), null);
+});
+
+test('Phase 3 - Input Bounds: validateTeamSetup enforces max length of 40 characters', () => {
+  const longName = 'ف'.repeat(41);
+  const res = validateTeamSetup({
+    teamA: longName,
+    teamB: 'فريق بردى',
+    cardsA: ['double'],
+    cardsB: ['double'],
+    selectedCategories: ['مشاهير وشخصيات سورية']
+  });
+  assert.equal(res.valid, false);
+  assert.ok(res.error.includes('40'));
+});
+
+test('Phase 3 - Input Bounds: validateFfaSetup enforces max length of 40 characters on player names', () => {
+  const longName = 'ل'.repeat(41);
+  const res = validateFfaSetup({
+    players: [
+      { id: 'p1', name: longName, cards: ['double'] },
+      { id: 'p2', name: 'لاعب 2', cards: ['double'] },
+      { id: 'p3', name: 'لاعب 3', cards: ['double'] }
+    ],
+    playerCount: 3,
+    firstPlayerSelectionMethod: 'order',
+    starterPlayerId: 'p1',
+    selectedCategories: ['مشاهير وشخصيات سورية']
+  });
+  assert.equal(res.valid, false);
+  assert.ok(res.error.includes('40'));
+});
+
+
 

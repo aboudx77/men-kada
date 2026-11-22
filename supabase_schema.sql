@@ -182,10 +182,23 @@ DECLARE
     v_clean_team_b TEXT;
     v_session RECORD;
 BEGIN
-    v_clean_team_a := COALESCE(NULLIF(trim(p_team_a_name), ''), 'فريق قاسيون');
-    v_clean_team_b := COALESCE(NULLIF(trim(p_team_b_name), ''), 'فريق بردى');
+    -- 1. Strip non-printable ASCII control characters and trim
+    v_clean_team_a := regexp_replace(COALESCE(NULLIF(trim(p_team_a_name), ''), 'فريق قاسيون'), '[\x00-\x1F\x7F]', '', 'g');
+    v_clean_team_b := regexp_replace(COALESCE(NULLIF(trim(p_team_b_name), ''), 'فريق بردى'), '[\x00-\x1F\x7F]', '', 'g');
 
-    -- Generate cryptographically random secure tokens
+    IF v_clean_team_a = '' THEN v_clean_team_a := 'فريق قاسيون'; END IF;
+    IF v_clean_team_b = '' THEN v_clean_team_b := 'فريق بردى'; END IF;
+
+    -- 2. Strict character length bounds check (max 50 chars)
+    IF char_length(v_clean_team_a) > 50 THEN
+        RAISE EXCEPTION 'Team A name exceeds maximum allowed length of 50 characters';
+    END IF;
+
+    IF char_length(v_clean_team_b) > 50 THEN
+        RAISE EXCEPTION 'Team B name exceeds maximum allowed length of 50 characters';
+    END IF;
+
+    -- 3. Generate cryptographically random secure tokens
     v_host_secret := encode(gen_random_bytes(24), 'hex');
     v_team_a_token := encode(gen_random_bytes(16), 'hex');
     v_team_b_token := encode(gen_random_bytes(16), 'hex');
