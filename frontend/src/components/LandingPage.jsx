@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Sparkles, Zap, Play, Lock } from 'lucide-react';
+import { Sparkles, Zap, Play } from 'lucide-react';
 import { ALL_CATEGORIES, TACTICAL_CARDS, CARD_THEME_COLORS } from '../data/categories';
 import TacticalCardIcon from './TacticalCardIcon';
 import CategoryDetailModal from './CategoryDetailModal';
@@ -7,12 +7,17 @@ import CategoryIllustration from './CategoryIllustration';
 import HowToPlayDeck from './HowToPlayDeck';
 import Footer from './Footer';
 import LegalModal from './LegalModal';
-import stickerEagle from '../assets/stickers/eagle.svg';
-import stickerJasmine from '../assets/stickers/jasmine.webp';
-import stickerSword from '../assets/stickers/sword.webp';
-import stickerConan from '../assets/stickers/conan.webp';
-import stickerHoms from '../assets/stickers/homs.webp';
-import stickerDervish from '../assets/stickers/dervish.webp';
+
+const TACTICAL_CARD_TYPE_MAP = {
+  double: { label: 'هجومية', type: 'offensive' },
+  trap: { label: 'هجومية', type: 'offensive' },
+  steal: { label: 'هجومية', type: 'offensive' },
+  shield: { label: 'دفاعية', type: 'defensive' },
+  freeze: { label: 'دفاعية', type: 'defensive' },
+  swap: { label: 'تكتيكية', type: 'tactical' },
+  ai: { label: 'تكتيكية', type: 'tactical' },
+  expert: { label: 'تكتيكية', type: 'tactical' }
+};
 
 function LandingPage({ onStart, onOpenRules, onOpenCards: _onOpenCards }) {
   const [activeCategoryModal, setActiveCategoryModal] = useState(null);
@@ -25,15 +30,12 @@ function LandingPage({ onStart, onOpenRules, onOpenCards: _onOpenCards }) {
     return () => window.removeEventListener('click', handleGlobalClick);
   }, []);
 
-
-  const handleOpenCat = (catId) => {
-    const found = ALL_CATEGORIES.find(c => c.id === catId);
-    if (found) setActiveCategoryModal(found);
-  };
+  const playableCategories = ALL_CATEGORIES.filter(c => !c.locked);
+  const upcomingCategories = ALL_CATEGORIES.filter(c => c.locked);
 
   return (
     <div>
-      {/* Hero Section (Seen Jeem signature curved gradient banner + Syrian Heritage Elements) */}
+      {/* Hero Section */}
       <section className="hero-banner">
         {/* Background Syrian Landmarks Skyline Silhouette */}
         <div className="hero-skyline-silhouette" aria-hidden="true">
@@ -43,46 +45,22 @@ function LandingPage({ onStart, onOpenRules, onOpenCards: _onOpenCards }) {
           </svg>
         </div>
 
-        {/* Standalone Stickers Zone - Far Right Side (3 refined cultural elements: Eagle, Sword, Jasmine) */}
-        <div className="hero-stickers-zone zone-right" aria-hidden="true">
-          <div className="standalone-sticker sticker-eagle" onClick={() => handleOpenCat('مشاهير وشخصيات سورية')} title="شعار الجمهورية العربية السورية: العقاب السوري">
-            <img src={stickerEagle} alt="العقاب السوري" className="free-sticker-img" loading="eager" decoding="async" />
-          </div>
-          <div className="standalone-sticker sticker-sword" onClick={() => handleOpenCat('جغرافيا ومعالم وآثار')} title="معالم دمشق: السيف الدمشقي">
-            <img src={stickerSword} alt="السيف الدمشقي" className="free-sticker-img" loading="eager" decoding="async" />
-          </div>
-          <div className="standalone-sticker sticker-jasmine" onClick={() => handleOpenCat('حارات دمشق وعمارة زمان')} title="أصالة دمشق: الياسمين الشامي">
-            <img src={stickerJasmine} alt="الياسمين الشامي" className="free-sticker-img" loading="eager" decoding="async" />
-          </div>
-        </div>
-
-        {/* Standalone Stickers Zone - Far Left Side (3 refined cultural elements: Conan, Homs Clock, Mevlevi Dervish) */}
-        <div className="hero-stickers-zone zone-left" aria-hidden="true">
-          <div className="standalone-sticker sticker-conan" onClick={() => handleOpenCat('سبيستون وجيل الطيبين')} title="سبيستون: المحقق كونان">
-            <img src={stickerConan} alt="المحقق كونان" className="free-sticker-img" loading="eager" decoding="async" />
-          </div>
-          <div className="standalone-sticker sticker-homs" onClick={() => handleOpenCat('جغرافيا ومعالم وآثار')} title="معالم حمص: ساعة حمص الجديدة">
-            <img src={stickerHoms} alt="ساعة حمص" className="free-sticker-img" loading="eager" decoding="async" />
-          </div>
-          <div className="standalone-sticker sticker-dervish" onClick={() => handleOpenCat('قدود وموشحات حلبية')} title="فلكلور سوري: الدرويش المولوي">
-            <img src={stickerDervish} alt="الدرويش المولوي" className="free-sticker-img" loading="eager" decoding="async" />
-          </div>
-        </div>
-
         {/* Center Content */}
         <div className="hero-center-content">
-          <div className="hero-stars">★ ★ ★</div>
+          <div className="hero-badge">
+            <span>🇸🇾 التحدي الثقافي السوري الأول</span>
+          </div>
           <h1 className="hero-logo-text">مين قدا</h1>
           <p className="hero-tagline">الجواب عليك، والتحدي علينا!</p>
           <p className="hero-subtext">
-            أقوى لعبة أسئلة وتحدي سورية • ٦ فئات أصيلة، و ٣ وسائل مساعدة تقلب الموازين.
+            سهرة تفاعلية تنافسية تجمع العائلة والأصدقاء حول أصالة التراث، الدراما، الأمثال، وذكريات سوريا الخالدة.
           </p>
 
-          {/* Prominent Center Hero CTA: إنشاء لعبة (ظاهر بشكل دائم وبوضوح فوري) */}
+          {/* Prominent Center Hero Single CTA */}
           <div className="hero-cta-action">
-            <button className="hero-start-btn" onClick={onStart}>
-              <span className="hero-btn-icon">+</span>
-              <span className="hero-btn-text">إنشاء لعبة</span>
+            <button className="landing-primary-cta" onClick={onStart}>
+              <Play size={20} fill="currentColor" />
+              <span className="hero-btn-text">إنشاء مباراة جديدة</span>
             </button>
           </div>
         </div>
@@ -90,81 +68,47 @@ function LandingPage({ onStart, onOpenRules, onOpenCards: _onOpenCards }) {
 
       {/* Main Content Area */}
       <main className="main-wrapper">
-        {/* Quick Launch Banner */}
-        <div style={{
-          background: 'linear-gradient(135deg, #ffffff, #f8fafc)',
-          border: '2px solid var(--border-color)',
-          borderRadius: 'var(--radius-xl)',
-          padding: '28px 36px',
-          boxShadow: 'var(--shadow-md)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          marginBottom: '50px',
-          flexWrap: 'wrap',
-          gap: '20px'
-        }}>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--syrian-green)', fontWeight: 800, fontSize: '1rem', marginBottom: '4px' }}>
-              <Sparkles size={18} />
-              <span>جاهز للتحدي الحماسي فوراً؟</span>
-            </div>
-            <h2 style={{ fontSize: '1.8rem', fontWeight: 900, color: 'var(--syrian-black)' }}>
-              ابدأ مباراة بين فريقين الآن
-            </h2>
-          </div>
-          <button
-            className="btn-start-game"
-            style={{ margin: 0, padding: '16px 42px', fontSize: '1.25rem', display: 'inline-flex', alignItems: 'center', gap: '10px' }}
-            onClick={onStart}
-          >
-            <span>ابدأ اللعب الآن</span>
-            <Play size={20} fill="currentColor" />
-          </button>
-        </div>
-
         {/* Syrian Categories Section */}
         <div className="section-header">
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: 'var(--brand-primary)', fontWeight: 800, fontSize: '0.95rem', marginBottom: '8px' }}>
+            <Sparkles size={16} />
+            <span>الفئات النشطة</span>
+          </div>
           <h2 className="section-title">فئات التحدي السورية</h2>
-          <p className="section-subtitle">١٢ فئة متنوعة تعكس روح وثقافة وتاريخ سوريا الأصيل</p>
+          <p className="section-subtitle">٦ فئات أصيلة مليئة بالأسئلة المشوقة جاهزة للمنافسة والتحدي الآن</p>
         </div>
 
-        <div className="categories-grid">
-          {ALL_CATEGORIES.map((cat, idx) => (
+        <div className="landing-categories-grid">
+          {playableCategories.map((cat, idx) => (
             <div 
               key={cat.id || idx} 
-              className={`category-card ${cat.locked ? 'locked-category' : ''}`}
-              role={cat.locked ? undefined : 'button'}
-              tabIndex={cat.locked ? -1 : 0}
-              aria-label={cat.locked ? `${cat.title} - قريباً` : `عرض تفاصيل فئة ${cat.title}`}
+              className="category-card"
+              role="button"
+              tabIndex={0}
+              aria-label={`عرض تفاصيل فئة ${cat.title}`}
               onKeyDown={(e) => {
-                if (!cat.locked && (e.key === 'Enter' || e.key === ' ')) {
+                if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
                   setActiveCategoryModal(cat);
                 }
               }}
-              onClick={() => {
-                if (cat.locked) return; // لا تفعل شيئاً للفئات المقفلة
-                setActiveCategoryModal(cat);
-              }}
+              onClick={() => setActiveCategoryModal(cat)}
             >
-              {/* Seen Jeem Circular Info Button - فقط للفئات المتاحة */}
-              {!cat.locked && (
-                <button
-                  type="button"
-                  className="category-info-btn"
-                  title="معلومات عن الفئة"
-                  aria-label={`معلومات عن فئة ${cat.title}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setActiveTooltipId(prev => prev === cat.id ? null : cat.id);
-                  }}
-                >
-                  i
-                </button>
-              )}
+              {/* Info Button */}
+              <button
+                type="button"
+                className="category-info-btn"
+                title="معلومات عن الفئة"
+                aria-label={`معلومات عن فئة ${cat.title}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setActiveTooltipId(prev => prev === cat.id ? null : cat.id);
+                }}
+              >
+                i
+              </button>
 
-              {/* Seen Jeem Dark Tooltip Popover */}
+              {/* Tooltip Popover */}
               {activeTooltipId === cat.id && (
                 <div
                   className="category-tooltip-popover"
@@ -174,16 +118,8 @@ function LandingPage({ onStart, onOpenRules, onOpenCards: _onOpenCards }) {
                 </div>
               )}
 
-              {/* Seen Jeem Card Body */}
+              {/* Card Body */}
               <div className="category-card-inner">
-                {cat.locked && (
-                  <div className="locked-overlay">
-                    <div className="locked-badge">
-                      <Lock size={12} strokeWidth={2.5} />
-                      <span>قريباً</span>
-                    </div>
-                  </div>
-                )}
                 <div className="category-card-art">
                   <CategoryIllustration id={cat.id} title={cat.title} />
                 </div>
@@ -194,6 +130,26 @@ function LandingPage({ onStart, onOpenRules, onOpenCards: _onOpenCards }) {
             </div>
           ))}
         </div>
+
+        {/* Upcoming Categories Shelf */}
+        <section className="upcoming-categories-section">
+          <div className="upcoming-categories-header">
+            <div className="upcoming-badge">
+              <span>قريباً في التحديثات القادمة</span>
+            </div>
+            <h3 className="upcoming-title">فئات إضافية قيد الإعداد والتوثيق</h3>
+            <p className="upcoming-subtitle">٧ فئات تراثية وثقافية نوعية يجري تدقيق أسئلتها لتنضم إلى بنك الأسئلة قريباً</p>
+          </div>
+          <div className="upcoming-categories-scroll">
+            {upcomingCategories.map((cat) => (
+              <div key={cat.id} className="upcoming-category-chip">
+                <span className="upcoming-chip-icon">{cat.icon || '✨'}</span>
+                <span className="upcoming-chip-title">{cat.title}</span>
+                <span className="upcoming-chip-tag">قريباً</span>
+              </div>
+            ))}
+          </div>
+        </section>
 
         {/* Category Details Modal */}
         <CategoryDetailModal
@@ -206,19 +162,18 @@ function LandingPage({ onStart, onOpenRules, onOpenCards: _onOpenCards }) {
           }}
         />
 
-
         {/* 3D Stacked Deck of Cards Section (طريقة اللعب) */}
         <HowToPlayDeck onStart={onStart} />
 
-        {/* Assistance Cards Section (وسائل المساعدة) - Design exactly matching reference image */}
+        {/* Tactical Cards Guide Section (دليل وسائل المساعدة) */}
         <section id="tactical-cards-section" className="tactical-cards-showcase-section">
           <div style={{ textAlign: 'center', maxWidth: '680px', margin: '0 auto 36px' }}>
             <div style={{
               display: 'inline-flex',
               alignItems: 'center',
               gap: '6px',
-              background: 'rgba(0, 122, 61, 0.1)',
-              color: 'var(--syrian-green)',
+              background: 'var(--brand-primary-subtle)',
+              color: 'var(--brand-primary)',
               padding: '6px 16px',
               borderRadius: '9999px',
               fontSize: '0.9rem',
@@ -226,58 +181,65 @@ function LandingPage({ onStart, onOpenRules, onOpenCards: _onOpenCards }) {
               marginBottom: '12px'
             }}>
               <Zap size={16} />
-              <span>وسائل المساعدة</span>
+              <span>وسائل المساعدة التكتيكية</span>
             </div>
-            <h2 style={{ fontSize: '2.1rem', fontWeight: 900, color: 'var(--text-main)', marginBottom: '10px' }}>
-              دليل وسائل المساعدة
+            <h2 style={{ fontSize: '2.1rem', fontWeight: 900, color: 'var(--text-primary)', marginBottom: '10px' }}>
+              دليل أسلحة الحسم التكتيكية
             </h2>
             <p style={{ color: 'var(--text-secondary)', fontSize: '1.05rem', lineHeight: 1.6 }}>
-              قبل بدء المباراة، يختار كل فريق ٣ وسائل مساعدة من بين هذه الوسائل الثمانية، لاستخدامها في اللحظات الحاسمة:
+              قبل بدء المباراة، يختار كل فريق ٣ وسائل مساعدة من بين هذه الوسائل الثمانية، لاستخدامها بذكاء في اللحظات الحاسمة:
             </p>
           </div>
 
-          {/* Cards Grid matching reference design */}
+          {/* Cards Grid */}
           <div className="tactical-showcase-grid">
-            {TACTICAL_CARDS.map((card) => (
-              <div 
-                key={card.id} 
-                className="tactical-showcase-card"
-              >
-                {/* 1. الاسم بالأعلى */}
-                <h3 className="tactical-card-name">
-                  {card.name}
-                </h3>
-
-                {/* 2. رمز الوسيلة أسفل الاسم بدائرة محددة بإطار متناسق كنمط سين جيم */}
+            {TACTICAL_CARDS.map((card) => {
+              const meta = TACTICAL_CARD_TYPE_MAP[card.id] || { label: 'تكتيكية', type: 'tactical' };
+              return (
                 <div 
-                  className="tactical-card-circle-icon"
-                  style={{ borderColor: CARD_THEME_COLORS[card.id] || '#007a3d' }}
+                  key={card.id} 
+                  className="tactical-showcase-card"
                 >
-                  <TacticalCardIcon id={card.id} size={38} color={CARD_THEME_COLORS[card.id]} />
-                </div>
+                  {/* Category Badge: هجومية / دفاعية / تكتيكية */}
+                  <div className={`tactical-type-tag ${meta.type}`}>
+                    <span>{meta.label}</span>
+                  </div>
 
-                {/* 3. شرح بسيط عنها */}
-                <p className="tactical-card-desc">
-                  {card.desc}
-                </p>
+                  {/* 1. Name */}
+                  <h3 className="tactical-card-name">
+                    {card.name}
+                  </h3>
 
-                {/* 4. بالأخير: متى يتم استخدامها (قبل أم بعد السؤال) مع تمييز لوني فوري */}
-                <div className={`tactical-card-timing-pill ${card.timingType === 'after' ? 'timing-after' : 'timing-before'}`}>
-                  {card.timing}
+                  {/* 2. Tactical Icon */}
+                  <div 
+                    className="tactical-card-circle-icon"
+                    style={{ borderColor: CARD_THEME_COLORS[card.id] || 'var(--brand-primary)' }}
+                  >
+                    <TacticalCardIcon id={card.id} size={38} color={CARD_THEME_COLORS[card.id]} />
+                  </div>
+
+                  {/* 3. Description */}
+                  <p className="tactical-card-desc">
+                    {card.desc}
+                  </p>
+
+                  {/* 4. Usage Timing */}
+                  <div className={`tactical-card-timing-pill ${card.timingType === 'after' ? 'timing-after' : 'timing-before'}`}>
+                    {card.timing}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           {/* Bottom Action inside section */}
           <div style={{ textAlign: 'center', marginTop: '36px' }}>
             <button 
-              className="hero-start-btn" 
+              className="landing-primary-cta" 
               onClick={onStart}
-              style={{ padding: '14px 44px', fontSize: '1.15rem' }}
             >
+              <Play size={18} fill="currentColor" />
               <span>اختر وسائل المساعدة وابدأ اللعب</span>
-              <Play size={18} />
             </button>
           </div>
         </section>
