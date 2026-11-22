@@ -5,7 +5,6 @@
  * Enforces fail-safe boundaries: writes are NEVER attempted via the public anonymous key.
  */
 
-import { supabase } from '../../lib/supabase.js';
 
 const env = (typeof import.meta !== 'undefined' && import.meta.env) ? import.meta.env : {};
 const SUPABASE_URL = env.VITE_SUPABASE_URL || '';

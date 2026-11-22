@@ -8,6 +8,7 @@
     "test": "npm --prefix frontend test",
     "test:edge": "deno test --allow-all --config supabase/functions/deno.json supabase/functions/admin-questions/auth.test.ts",
     "test:db": "deno run --allow-all --node-modules-dir=false scripts/test-real-postgres.ts",
+    "test:redteam": "deno run --allow-all --node-modules-dir=false scripts/test-red-team.ts",
     "audit:config": "node scripts/verify-production-config.mjs"
   },
   "dependencies": {
