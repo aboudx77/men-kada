@@ -614,42 +614,45 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
     if (session.current_turn !== teamSide) return;
 
     const effects = { ...boardPendingEffects };
+    const anyEffectApplied = Boolean(effects.double || effects.shield || effects.freeze || effects.trap);
 
-    // Compute updated cards for Team A and Team B in a single atomic payload (Issue C):
-    let newTeamACards = [...(session.team_a_cards || [])];
-    let newTeamBCards = [...(session.team_b_cards || [])];
-    const oppSide = teamSide === 'Team A' ? 'Team B' : 'Team A';
+    if (anyEffectApplied) {
+      // Compute updated cards for Team A and Team B in a single atomic payload:
+      let newTeamACards = [...(session.team_a_cards || [])];
+      let newTeamBCards = [...(session.team_b_cards || [])];
+      const oppSide = teamSide === 'Team A' ? 'Team B' : 'Team A';
 
-    if (effects.double) {
-      if (teamSide === 'Team A') newTeamACards = newTeamACards.filter(c => c !== 'double');
-      else newTeamBCards = newTeamBCards.filter(c => c !== 'double');
+      if (effects.double) {
+        if (teamSide === 'Team A') newTeamACards = newTeamACards.filter(c => c !== 'double');
+        else newTeamBCards = newTeamBCards.filter(c => c !== 'double');
+      }
+      if (effects.shield) {
+        if (teamSide === 'Team A') newTeamACards = newTeamACards.filter(c => c !== 'shield');
+        else newTeamBCards = newTeamBCards.filter(c => c !== 'shield');
+      }
+      if (effects.freeze) {
+        if (teamSide === 'Team A') newTeamACards = newTeamACards.filter(c => c !== 'freeze');
+        else newTeamBCards = newTeamBCards.filter(c => c !== 'freeze');
+      }
+      if (effects.trap) {
+        if (oppSide === 'Team A') newTeamACards = newTeamACards.filter(c => c !== 'trap');
+        else newTeamBCards = newTeamBCards.filter(c => c !== 'trap');
+      }
+
+      const cardsUpdate = {
+        team_a_cards: newTeamACards,
+        team_b_cards: newTeamBCards
+      };
+
+      setSession(prev => ({
+        ...prev,
+        ...cardsUpdate
+      }));
+      updateGameSession(session?.id, cardsUpdate);
+
+      // Reset pending board effects
+      setBoardPendingEffects({ double: false, shield: false, trap: false, freeze: false });
     }
-    if (effects.shield) {
-      if (teamSide === 'Team A') newTeamACards = newTeamACards.filter(c => c !== 'shield');
-      else newTeamBCards = newTeamBCards.filter(c => c !== 'shield');
-    }
-    if (effects.freeze) {
-      if (teamSide === 'Team A') newTeamACards = newTeamACards.filter(c => c !== 'freeze');
-      else newTeamBCards = newTeamBCards.filter(c => c !== 'freeze');
-    }
-    if (effects.trap) {
-      if (oppSide === 'Team A') newTeamACards = newTeamACards.filter(c => c !== 'trap');
-      else newTeamBCards = newTeamBCards.filter(c => c !== 'trap');
-    }
-
-    const cardsUpdate = {
-      team_a_cards: newTeamACards,
-      team_b_cards: newTeamBCards
-    };
-
-    setSession(prev => ({
-      ...prev,
-      ...cardsUpdate
-    }));
-    updateGameSession(session?.id, cardsUpdate);
-
-    // Reset pending board effects
-    setBoardPendingEffects({ double: false, shield: false, trap: false, freeze: false });
 
     // Open question with applied effects!
     setActiveQuestion({

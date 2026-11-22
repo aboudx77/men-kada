@@ -315,8 +315,10 @@ export async function updateGameSession(sessionId, updates = {}, customClient = 
         action = 'FINISH_GAME';
       } else if (payload.used_tiles || payload.tile_id) {
         action = 'ANSWER_QUESTION';
-      } else if (payload.team_a_cards || payload.team_b_cards) {
+      } else if (payload.card_id && payload.team_side) {
         action = 'USE_CARD';
+      } else if (payload.team_a_cards || payload.team_b_cards) {
+        action = 'SYNC_STATE';
       } else if (payload.current_turn && Object.keys(payload).length === 1) {
         action = 'SWITCH_TURN';
       } else if ((payload.team_a_score !== undefined || payload.team_b_score !== undefined) && !payload.used_tiles) {
