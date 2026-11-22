@@ -279,16 +279,20 @@ export async function authenticateAdmin(
   }
 
   try {
+    const clientOrigin = req.headers.get("Origin") || "none";
+
     // 3. Inspect unverified token claims to check issuer BEFORE fetching any JWKS (SSRF protection)
     let unverifiedClaims: Record<string, unknown>;
     try {
       unverifiedClaims = jose.decodeJwt(token);
     } catch {
+      console.warn(`[SECURITY AUDIT] Malformed JWT attempt: origin=${clientOrigin}`);
       return { authorized: false, error: "Malformed JWT token.", status: 401 };
     }
 
     const tokenIss = normalizeIssuer(typeof unverifiedClaims.iss === "string" ? unverifiedClaims.iss : "");
     if (!tokenIss || tokenIss !== configuredIssuer) {
+      console.warn(`[SECURITY AUDIT] Untrusted token issuer attempt: issuer=${unverifiedClaims.iss || "none"}, origin=${clientOrigin}`);
       return { authorized: false, error: "Invalid token issuer claim.", status: 401 };
     }
 
@@ -309,23 +313,27 @@ export async function authenticateAdmin(
     // 6. Authorize Party Origin (azp claim check)
     const azpResult = validateAuthorizedParty(payload.azp, parsedParties.parties);
     if (!azpResult.authorized) {
+      console.warn(`[SECURITY AUDIT] Unauthorized party origin attempt: azp=${payload.azp || "none"}, origin=${clientOrigin}`);
       return { authorized: false, error: azpResult.error, status: 403 };
     }
 
     // 7. Authorize Administrator Subject (sub claim check)
     const userId = typeof payload.sub === "string" ? payload.sub.trim() : "";
     if (!userId) {
+      console.warn(`[SECURITY AUDIT] Token missing valid subject claim: origin=${clientOrigin}`);
       return { authorized: false, error: "Token missing valid subject claim.", status: 401 };
     }
 
     if (!allowedAdminIds.includes(userId)) {
+      console.warn(`[SECURITY AUDIT] Unauthorized admin user access attempt: userId=${userId}, azp=${payload.azp || "none"}, origin=${clientOrigin}`);
       return { authorized: false, error: "Access denied: User is not an authorized administrator.", status: 403 };
     }
 
     return { authorized: true, userId, azp: String(payload.azp) };
   } catch (err: unknown) {
+    const clientOrigin = req.headers.get("Origin") || "none";
     const message = err instanceof Error ? err.message : "Token verification failed";
-    console.warn("Clerk token verification rejected:", message);
+    console.warn(`[SECURITY AUDIT] Clerk token verification rejected: reason="${message}", origin=${clientOrigin}`);
     return { authorized: false, error: `Authentication failed: ${message}`, status: 401 };
   }
 }
