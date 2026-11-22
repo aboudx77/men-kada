@@ -105,83 +105,22 @@ export async function fetchAdminQuestions(getToken, filters = {}) {
         };
       }
     } catch (e) {
-      console.warn('Edge Function connection failed, falling back to direct public read:', e);
+      console.warn('Edge Function connection failed:', e);
+      return {
+        questions: [],
+        total: 0,
+        isEdgeConnected: false,
+        error: 'تعذر الاتصال بخدمة إدارة الأسئلة المشفرة (Edge Function). يرجى التأكد من تشغيل وتهيئة السيرفر ومطابقة الصلاحيات.'
+      };
     }
   }
 
-  // Fallback to direct public read via anon key for listing only
-  try {
-    const limit = Math.min(Math.max(1, Number(filters.limit) || 50), 200);
-    const offset = Math.max(0, Number(filters.offset) || (filters.page ? (Number(filters.page) - 1) * limit : 0));
-
-    const rawSortBy = (filters.sortBy || filters.sort_by || 'created_at').toLowerCase().trim();
-    const isPoints = rawSortBy === 'points';
-    const rawOrder = (filters.order || 'desc').toLowerCase().trim();
-    const isAscending = rawOrder === 'asc';
-
-    let query = supabase
-      .from('questions')
-      .select('*', { count: 'exact' });
-
-    if (isPoints) {
-      query = query
-        .order('points', { ascending: isAscending })
-        .order('id', { ascending: true });
-    } else {
-      // Safe sorting for date/newest (created_at or id):
-      // Orders by id descending to yield newest questions first, avoiding
-      // "column questions.created_at does not exist" on databases lacking created_at column.
-      query = query.order('id', { ascending: isAscending });
-    }
-
-    if (filters.category && filters.category !== 'all') {
-      query = query.eq('category', filters.category);
-    }
-    if (filters.points && filters.points !== 'all') {
-      query = query.eq('points', Number(filters.points));
-    }
-
-    query = query.range(offset, offset + limit - 1);
-
-    const { data, count, error } = await query;
-    if (error) {
-      return { questions: [], total: 0, isEdgeConnected: false, error: error.message };
-    }
-
-    let questions = (data || []).map(q => ({
-      ...q,
-      question_text: q.question_text || q.question || '',
-      approved_answer: q.approved_answer || q.answer || '',
-      hint: q.hint || '',
-      ai_hint: q.ai_hint || ''
-    }));
-
-    if (filters.search) {
-      const s = filters.search.toLowerCase().trim();
-      questions = questions.filter(q =>
-        q.question_text.toLowerCase().includes(s) ||
-        q.approved_answer.toLowerCase().includes(s) ||
-        String(q.id).includes(s)
-      );
-    }
-
-    const total = count ?? questions.length;
-    return {
-      questions,
-      total,
-      pagination: {
-        total,
-        limit,
-        offset,
-        page: Math.floor(offset / limit) + 1,
-        totalPages: Math.max(1, Math.ceil(total / limit)),
-        count: questions.length
-      },
-      isEdgeConnected: false
-    };
-  } catch (err) {
-    return { questions: [], total: 0, isEdgeConnected: false, error: err.message };
-  }
+  return {
+    questions: [],
+    total: 0,
+    isEdgeConnected: false,
+    error: 'خدمة إدارة الأسئلة غير مهيأة على السيرفر (غياب رابط Edge Function).'
+  };
 }
 
 /**
@@ -212,17 +151,12 @@ export async function fetchQuestionBankSummary(getToken) {
         }
       }
     } catch (e) {
-      console.warn('Edge Function summary request failed, falling back to direct read:', e);
+      console.warn('Edge Function summary request failed:', e);
+      return { summary: [], isEdgeConnected: false };
     }
   }
 
-  // Fallback to direct public read
-  try {
-    const { data } = await supabase.from('questions').select('id, category, points');
-    return { summary: data || [], isEdgeConnected: false };
-  } catch {
-    return { summary: [], isEdgeConnected: false };
-  }
+  return { summary: [], isEdgeConnected: false };
 }
 
 /**

@@ -113,3 +113,87 @@ test('Question Bank: Backward compatibility - default call without options retur
   assert.deepEqual(res, []);
 });
 
+test('Question Bank RPC: Prioritizes get_match_questions RPC and passes categories & excludeIds', async () => {
+  let rpcCalled = false;
+  let receivedArgs = null;
+
+  const mockClient = {
+    rpc: async (fnName, args) => {
+      rpcCalled = true;
+      receivedArgs = { fnName, args };
+      return {
+        data: [
+          {
+            id: 42,
+            category: 'دراما وتلفزيون سوري',
+            points: 400,
+            question_text: 'ما اسم شخصية دريد لحام في صح النوم؟',
+            approved_answer: 'غوار الطوشة',
+            hint: 'فطوم حيص بيص',
+            ai_hint: 'غوار'
+          }
+        ],
+        error: null
+      };
+    }
+  };
+
+  const res = await fetchQuestionsBank({
+    withStatus: true,
+    client: mockClient,
+    categories: ['دراما وتلفزيون سوري'],
+    excludeIds: [1, 2, 3]
+  });
+
+  assert.equal(rpcCalled, true);
+  assert.equal(receivedArgs.fnName, 'get_match_questions');
+  assert.deepEqual(receivedArgs.args.p_categories, ['دراما وتلفزيون سوري']);
+  assert.deepEqual(receivedArgs.args.p_exclude_ids, [1, 2, 3]);
+  assert.equal(res.isEmpty, false);
+  assert.equal(res.error, null);
+  assert.equal(res.data.length, 1);
+  assert.equal(res.data[0].question, 'ما اسم شخصية دريد لحام في صح النوم؟');
+  assert.equal(res.data[0].answer, 'غوار الطوشة');
+});
+
+test('Question Bank RPC: Gracefully falls back to direct table query when RPC returns an error', async () => {
+  let fallbackFromCalled = false;
+
+  const mockClient = {
+    rpc: async () => {
+      return { data: null, error: { message: 'PGRST202 function not found' } };
+    },
+    from: (table) => {
+      fallbackFromCalled = true;
+      assert.equal(table, 'questions');
+      return {
+        select: async () => ({
+          data: [
+            {
+              id: 99,
+              category: 'مطبخ ونَفَس أكل',
+              points: 200,
+              question_text: 'ما هي الأكلة الحلبية الشهيرة بالكرز؟',
+              approved_answer: 'كباب بكرز',
+              hint: '',
+              ai_hint: ''
+            }
+          ],
+          error: null
+        })
+      };
+    }
+  };
+
+  const res = await fetchQuestionsBank({
+    withStatus: true,
+    client: mockClient
+  });
+
+  assert.equal(fallbackFromCalled, true);
+  assert.equal(res.isEmpty, false);
+  assert.equal(res.data.length, 1);
+  assert.equal(res.data[0].answer, 'كباب بكرز');
+});
+
+

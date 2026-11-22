@@ -56,7 +56,7 @@ await db.exec(`
   END $$;
 `);
 
-// 3. Set up pre-requisite base schema (game_sessions)
+// 3. Set up pre-requisite base schema (game_sessions & questions)
 await db.exec(`
   CREATE TABLE IF NOT EXISTS game_sessions (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -73,15 +73,42 @@ await db.exec(`
       status TEXT DEFAULT 'active',
       created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now())
   );
+
+  CREATE TABLE IF NOT EXISTS questions (
+      id SERIAL PRIMARY KEY,
+      category TEXT NOT NULL,
+      points INTEGER NOT NULL,
+      question_text TEXT NOT NULL,
+      approved_answer TEXT NOT NULL,
+      hint TEXT,
+      ai_hint TEXT,
+      media_type TEXT DEFAULT 'none',
+      media_url TEXT DEFAULT NULL,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+  );
+
+  INSERT INTO questions (id, category, points, question_text, approved_answer, hint, ai_hint) VALUES
+    (1, 'مشاهير وشخصيات سورية', 200, 'شاعر سوري ولد بدمشق؟', 'نزار قباني', '', ''),
+    (2, 'مشاهير وشخصيات سورية', 400, 'أديب سوري ساخر؟', 'محمد الماغوط', '', ''),
+    (3, 'مشاهير وشخصيات سورية', 800, 'رائد المسرح الغنائي السوري؟', 'أبو خليل القباني', '', ''),
+    (4, 'مشاهير وشخصيات سورية', 200, 'موسيقي سوري لقب بسفير الطرب؟', 'صباح فخري', '', ''),
+    (5, 'أمثال ومصطلحات محكية', 200, 'طب الجرة على تمها؟', 'بتطلع البنت لأمها', '', ''),
+    (6, 'أمثال ومصطلحات محكية', 400, 'اللي ما بيعرف الصقر؟', 'بيشويه', '', ''),
+    (7, 'أمثال ومصطلحات محكية', 800, 'الفرس من خيالها؟', 'والحرمة من رجالها', '', '');
 `);
 
-// 4. Load and apply the real migration SQL file
-const migrationPath = path.resolve('supabase/migrations/20261019_secure_game_sessions_backend.sql');
-const migrationSql = fs.readFileSync(migrationPath, 'utf8');
+// 4. Load and apply the real migration SQL files
+const migrationPath1 = path.resolve('supabase/migrations/20261019_secure_game_sessions_backend.sql');
+const migrationSql1 = fs.readFileSync(migrationPath1, 'utf8');
+
+const migrationPath2 = path.resolve('supabase/migrations/20261023_secure_match_questions_rpc.sql');
+const migrationSql2 = fs.readFileSync(migrationPath2, 'utf8');
 
 console.log(`${CYAN}Applying migration: 20261019_secure_game_sessions_backend.sql...${RESET}`);
-await db.exec(migrationSql);
-console.log(`${GREEN}Migration applied successfully to real PostgreSQL schema!${RESET}\n`);
+await db.exec(migrationSql1);
+console.log(`${CYAN}Applying migration: 20261023_secure_match_questions_rpc.sql...${RESET}`);
+await db.exec(migrationSql2);
+console.log(`${GREEN}Migrations applied successfully to real PostgreSQL schema!${RESET}\n`);
 
 // ------------------------------------------------------------------------------
 // Test Suite: Real PostgreSQL Verification
@@ -159,6 +186,44 @@ await test('Privilege Check: anon role has ALL privileges REVOKED on game_sessio
   assert(ins.rows[0].ok === false, 'Direct INSERT on secrets table must be revoked');
   assert(upd.rows[0].ok === false, 'Direct UPDATE on secrets table must be revoked');
   assert(del.rows[0].ok === false, 'Direct DELETE on secrets table must be revoked');
+});
+
+await test('Privilege Check: anon role has direct SELECT REVOKED on questions (Bulk scraping prevented)', async () => {
+  const sel = await db.query("SELECT has_table_privilege('anon', 'questions', 'SELECT') as ok;");
+  assert(sel.rows[0].ok === false, 'Direct SELECT on questions table must be revoked from anon to prevent bulk scraping');
+
+  const exec = await db.query("SELECT has_function_privilege('anon', 'get_match_questions(TEXT[], INTEGER[], INTEGER)', 'EXECUTE') as ok;");
+  assert(exec.rows[0].ok === true, 'anon must have execute privilege on get_match_questions RPC');
+});
+
+await test('Match Questions RPC: anon role calls get_match_questions and receives balanced questions with fresh prioritization', async () => {
+  // Execute as anon role
+  await db.exec('SET ROLE anon;');
+  const res = await db.query(`
+    SELECT get_match_questions(
+      ARRAY['مشاهير وشخصيات سورية', 'أمثال ومصطلحات محكية'],
+      ARRAY[1, 5]::INTEGER[],
+      4
+    ) as questions;
+  `);
+  await db.exec('RESET ROLE;');
+
+  const questions = res.rows[0].questions;
+  assert(Array.isArray(questions), 'get_match_questions must return JSON array');
+  assert(questions.length > 0, 'Must return questions for specified categories');
+
+  // Verify questions schema fields
+  const first = questions[0];
+  assert(first.id !== undefined, 'Question must have id');
+  assert(first.category !== undefined, 'Question must have category');
+  assert(first.points !== undefined, 'Question must have points');
+  assert(first.question_text !== undefined, 'Question must have question_text');
+  assert(first.approved_answer !== undefined, 'Question must have approved_answer');
+
+  // Verify fresh prioritization: id 4 (not in exclude list) is prioritized over id 1 (in exclude list)
+  const celeb200 = questions.filter((q: any) => q.category === 'مشاهير وشخصيات سورية' && q.points === 200);
+  assert(celeb200.length >= 1, 'Must include 200 pts celebrity questions');
+  assert(celeb200[0].id === 4, 'Fresh question (id=4) must precede excluded question (id=1)');
 });
 
 await test('Session Creation RPC: Generates random tokens and keeps team_b_token strictly private', async () => {
@@ -658,7 +723,7 @@ await test('Rollback Verification: Migration rollback drops functions & secrets 
   `);
 
   // Apply migration
-  await rollbackDb.exec(migrationSql);
+  await rollbackDb.exec(migrationSql1);
 
   // Verify migration is active
   const secTableBefore = await rollbackDb.query(`SELECT 1 FROM pg_class WHERE relname = 'game_session_secrets';`);
@@ -690,7 +755,7 @@ await test('Rollback Verification: Migration rollback drops functions & secrets 
   assert(sessionAfter.rows[0].team_a_name === 'فريق دمشق', 'Session data preserved intact');
 
   // 4. Verify idempotent re-deployment after rollback
-  await rollbackDb.exec(migrationSql);
+  await rollbackDb.exec(migrationSql1);
   const secTableReapplied = await rollbackDb.query(`SELECT 1 FROM pg_class WHERE relname = 'game_session_secrets';`);
   assert(secTableReapplied.rows.length === 1, 'Migration can be re-applied after rollback successfully');
 });

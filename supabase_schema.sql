@@ -113,7 +113,9 @@ REVOKE ALL ON game_session_secrets FROM anon, authenticated, public;
 -- 3. صلاحيات وسياسات الأمان (Row Level Security - RLS)
 ALTER TABLE questions ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Allow public read access to questions" ON questions;
-CREATE POLICY "Allow public read access to questions" ON questions FOR SELECT USING (true);
+-- حظر القراءة المباشرة عن جدول الأسئلة للعامة لمنع السحب الجماعي (Bulk Scraping)
+-- جلب الأسئلة يمر حصراً عبر الدالة الآمنة get_match_questions أو لوحة المشرفين عبر service_role
+REVOKE ALL ON questions FROM anon, authenticated, public;
 
 ALTER TABLE game_sessions ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Allow public all access to game_sessions" ON game_sessions;
@@ -785,3 +787,82 @@ REVOKE EXECUTE ON FUNCTION submit_game_action(UUID, TEXT, TEXT, JSONB) FROM PUBL
 GRANT EXECUTE ON FUNCTION create_secure_game_session(TEXT, TEXT, JSONB, JSONB, TEXT[]) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION join_secure_game_session(UUID, TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION submit_game_action(UUID, TEXT, TEXT, JSONB) TO anon, authenticated;
+
+-- 5d. جلب أسئلة الجولة المتوازنة بأمان دون السماح بالسحب الجماعي لقاعدة البيانات (Balanced Match Questions RPC)
+CREATE OR REPLACE FUNCTION public.get_match_questions(
+    p_categories TEXT[] DEFAULT ARRAY[]::TEXT[],
+    p_exclude_ids INTEGER[] DEFAULT ARRAY[]::INTEGER[],
+    p_limit_per_tier INTEGER DEFAULT 4
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+    v_clean_categories TEXT[];
+    v_clean_exclude INTEGER[];
+    v_limit INTEGER;
+    v_cat TEXT;
+    v_pts INTEGER;
+    v_tier_points INTEGER[];
+    v_questions JSONB := '[]'::jsonb;
+    v_tier_json JSONB;
+BEGIN
+    v_limit := LEAST(GREATEST(COALESCE(p_limit_per_tier, 4), 2), 6);
+    v_clean_exclude := COALESCE(p_exclude_ids, ARRAY[]::INTEGER[]);
+
+    IF p_categories IS NULL OR array_length(p_categories, 1) IS NULL OR array_length(p_categories, 1) = 0 THEN
+        v_clean_categories := ARRAY[
+            'مشاهير وشخصيات سورية',
+            'أمثال ومصطلحات محكية',
+            'دراما وتلفزيون سوري',
+            'جغرافيا ومعالم وآثار',
+            'مطبخ ونَفَس أكل',
+            'سبيستون وجيل الطيبين'
+        ];
+    ELSE
+        v_clean_categories := p_categories[1:LEAST(array_length(p_categories, 1), 6)];
+    END IF;
+
+    v_tier_points := ARRAY[200, 400, 800];
+
+    FOREACH v_cat IN ARRAY v_clean_categories LOOP
+        FOREACH v_pts IN ARRAY v_tier_points LOOP
+            SELECT COALESCE(jsonb_agg(to_jsonb(q)), '[]'::jsonb) INTO v_tier_json
+            FROM (
+                SELECT 
+                    id,
+                    category,
+                    points,
+                    question_text,
+                    approved_answer,
+                    COALESCE(hint, '') AS hint,
+                    COALESCE(ai_hint, '') AS ai_hint,
+                    COALESCE(media_type, 'none') AS media_type,
+                    media_url
+                FROM public.questions
+                WHERE category = v_cat
+                  AND (
+                      (v_pts = 800 AND points IN (600, 800))
+                      OR (v_pts != 800 AND points = v_pts)
+                  )
+                ORDER BY 
+                    CASE WHEN id = ANY(v_clean_exclude) THEN 1 ELSE 0 END ASC,
+                    gen_random_uuid()
+                LIMIT v_limit
+            ) q;
+
+            IF v_tier_json IS NOT NULL AND jsonb_array_length(v_tier_json) > 0 THEN
+                v_questions := v_questions || v_tier_json;
+            END IF;
+        END LOOP;
+    END LOOP;
+
+    RETURN v_questions;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.get_match_questions(TEXT[], INTEGER[], INTEGER) FROM public;
+GRANT EXECUTE ON FUNCTION public.get_match_questions(TEXT[], INTEGER[], INTEGER) TO anon, authenticated, service_role;
+

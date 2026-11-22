@@ -184,7 +184,11 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
     try {
       setLoading(true);
       setBoardError(null);
-      const res = await fetchQuestionsBank({ withStatus: true });
+      const res = await fetchQuestionsBank({
+        withStatus: true,
+        categories: session.selected_categories || [],
+        excludeIds: session.used_questions || []
+      });
       const questionsData = res?.data || (Array.isArray(res) ? res : []);
       const fetchError = res?.error || null;
       const isEmpty = Boolean(res?.isEmpty || questionsData.length === 0);
