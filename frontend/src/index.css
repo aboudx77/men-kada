@@ -15,43 +15,135 @@
 }
 
 :root {
-  /* Typography */
-  --font-display: 'Cairo', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-body: 'Cairo', -apple-system, BlinkMacSystemFont, sans-serif;
+  /* =========================================================================
+     Phase 1: Standard Design Tokens (الهوية البصرية السورية المنضبطة)
+     ========================================================================= */
 
-  /* Syrian Flag & Brand Palette */
-  --syrian-green: #007a3d;
-  --syrian-green-dark: #065f46;
-  --syrian-green-light: #10b981;
-  --syrian-red: #ce1126;
-  --syrian-red-dark: #991b1b;
-  --syrian-black: #0f172a;
-  --syrian-white: #ffffff;
-  --syrian-gold: #f59e0b;
-  --syrian-gold-dark: #b45309;
+  /* 1. Surfaces (أرضيات وأسطح مريحة ودافئة) */
+  --surface-ground: #fbfaf8;          /* أرضية بيج دافئة ونظيفة مريحة للعين */
+  --surface-card: #ffffff;            /* أبيض نقي ناصع للكروت والبطاقات */
+  --surface-subtle: #f3f1ec;          /* أوف-وايت هادئ للحقول والبطاقات الثانوية */
+  --surface-elevated: #ffffff;        /* أسطح مرتفعة للقوائم المنسدلة والنوافذ */
+  --border-subtle: #e6e4df;           /* إطارات طبيعية متناسقة مع البيج */
+  --border-focus: #007a3d;            /* لون التركيز الأخضر الدمشقي */
 
-  /* Seen Jeem Light Theme */
-  --bg-page: #f4f6f9;
-  --bg-card: #ffffff;
-  --border-color: #e2e8f0;
-  --border-focus: #007a3d;
-  --text-main: #1e293b;
-  --text-secondary: #64748b;
-  --text-muted: #94a3b8;
+  /* 2. Typography & Inks (كحلي عميق متزن بنسبة تباين تتجاوز 12:1) */
+  --font-brand: 'DG Ghayaty', 'Cairo', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-interface: 'Cairo', -apple-system, BlinkMacSystemFont, sans-serif;
+  --text-primary: #0f1d2e;           /* كحلي عميق متزن للنصوص والعناوين الرئيسية */
+  --text-secondary: #526071;         /* رمادي كحلي نقي للنصوص التوضيحية */
+  --text-muted: #8593a3;             /* نصوص فرعية هادئة */
+  --text-inverse: #ffffff;           /* نصوص بيضاء نقية فوق الأزرار الغامقة */
 
-  /* Shadows */
-  --shadow-sm: 0 2px 4px rgba(0, 0, 0, 0.04);
-  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.08);
-  --shadow-lg: 0 10px 25px rgba(0, 0, 0, 0.1);
-  --shadow-green: 0 8px 25px rgba(0, 122, 61, 0.3);
-  --shadow-red: 0 8px 25px rgba(206, 17, 38, 0.3);
+  /* 3. Single Primary Brand Color (الأخضر الدمشقي الأصيل الوحيد للهوية) */
+  --brand-primary: #007a3d;
+  --brand-primary-hover: #006331;
+  --brand-primary-subtle: rgba(0, 122, 61, 0.08);
 
-  /* Radius */
+  /* 4. Subtle Gold Accent (لمسة ذهبية خفيفة - محصورة للأيقونات والحدود والشارات)
+     تنبيه التباين: يُمنع وضع نص أبيض فوق الذهبي؛ تستخدم نصوص داكنة فقط */
+  --accent-gold: #d97706;
+  --accent-gold-subtle: rgba(217, 119, 6, 0.1);
+  --accent-gold-text: #92400e;       /* نص داكن عالي التباين متوافق مع معايير WCAG */
+
+  /* 5. Strict Semantic Roles Only (أدوار دلالية حصرية - يُمنع استخدامها كديكور عام) */
+  --semantic-danger: #ce1126;        /* لحالات الخطر، آخر 5 ثوانٍ، وتمييز الفريق المنافس */
+  --semantic-danger-subtle: rgba(206, 17, 38, 0.08);
+  --semantic-success: #007a3d;
+  --team-b-accent: #b45309;
+
+  /* 6. Question Arena Tokens (مسرح السؤال متناسق بصرياً مع الموقع) */
+  --modal-surface: #ffffff;
+  --modal-overlay: rgba(15, 29, 46, 0.5);
+  --modal-border: 1.5px solid rgba(0, 122, 61, 0.35);
+  --modal-text-question: #0f1d2e;
+  --modal-timer-bg: #0f1d2e;
+  --modal-timer-text: #ffffff;
+  --modal-timer-urgent: #ce1126;
+
+  /* 7. Refined Natural Shadows (ظلال طبيعية عميقة بدون هالات نيون فاقعة) */
+  --shadow-sm: 0 1px 3px rgba(15, 29, 46, 0.05), 0 1px 2px rgba(15, 29, 46, 0.03);
+  --shadow-md: 0 4px 12px rgba(15, 29, 46, 0.07), 0 2px 4px rgba(15, 29, 46, 0.04);
+  --shadow-lg: 0 10px 25px -3px rgba(15, 29, 46, 0.09), 0 4px 6px -2px rgba(15, 29, 46, 0.04);
+  --shadow-green: 0 6px 20px rgba(0, 122, 61, 0.2);
+  --shadow-red: 0 6px 20px rgba(206, 17, 38, 0.2);
+
+  /* 8. Radius Scale */
   --radius-sm: 8px;
   --radius-md: 14px;
   --radius-lg: 20px;
   --radius-xl: 28px;
   --radius-pill: 9999px;
+
+  /* =========================================================================
+     Backward Token Aliasing (الربط العكسي للتوكنز القديمة لحماية كافة الصفحات)
+     ========================================================================= */
+  --syrian-green: var(--brand-primary);
+  --syrian-green-dark: var(--brand-primary-hover);
+  --syrian-green-light: #10b981;
+  --syrian-red: var(--semantic-danger);
+  --syrian-red-dark: #991b1b;
+  --syrian-black: var(--text-primary);
+  --syrian-white: #ffffff;
+  --syrian-gold: var(--accent-gold);
+  --syrian-gold-dark: #b45309;
+
+  /* Seen Jeem Light Theme Aliasing */
+  --bg-page: var(--surface-ground);
+  --bg-card: var(--surface-card);
+  --border-color: var(--border-subtle);
+  --border-focus: var(--brand-primary);
+  --text-main: var(--text-primary);
+  --text-secondary: var(--text-secondary);
+  --text-muted: var(--text-muted);
+
+  /* Typography Aliasing */
+  --font-display: var(--font-interface);
+  --font-body: var(--font-interface);
+}
+
+/* =========================================================================
+   Global Accessibility, Motion & Micro-interactions
+   ========================================================================= */
+
+/* Tabular Numbers for Timers, Scores & Digits */
+.stepper-val,
+.arena-timer-digits,
+.arena-top-points-pill,
+.seenjeem-pill,
+[data-tabular-nums] {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+
+/* Accessible Focus Visible Ring */
+:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+}
+button:focus:not(:focus-visible),
+[role="button"]:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* Gold Badge High Contrast Enforcement */
+.gold-badge,
+[data-badge="gold"] {
+  background-color: var(--accent-gold-subtle);
+  color: var(--accent-gold-text);
+  border: 1px solid var(--accent-gold);
+}
+
+/* Reduced Motion Compliance */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 * {
