@@ -14,7 +14,8 @@ import {
   Shield,
   Snowflake,
   Bomb,
-  Users
+  Users,
+  X
 } from 'lucide-react';
 import TacticalCardIcon from './TacticalCardIcon';
 import { getCategoryShortName } from '../data/categories';
@@ -214,10 +215,10 @@ export function QuestionModal({
       setSession(res.session);
       setFfaTimeLeft(FFA_TIMERS.STEAL_DURATION);
       const thief = (session.players || []).find(p => p.id === thiefPlayerId);
-      setModalToast(`⚡ سرقة خاطفة! خطف ${thief?.name || 'اللاعب'} السؤال فوراً ولديه 10 ثوانٍ!`);
+      setModalToast(`سرقة خاطفة! خطف ${thief?.name || 'اللاعب'} السؤال فوراً ولديه 10 ثوانٍ!`);
     } else {
       if (res.reason === 'FROZEN' || res.reason === 'FREEZE_ACTIVE') {
-        setModalToast('تجميد الخصوم مفعّل! لا يمكن خطف السؤال ❄️');
+        setModalToast('تجميد الخصوم مفعّل! لا يمكن خطف السؤال.');
       } else if (res.reason === 'PRIMARY_CANNOT_STEAL') {
         setModalToast('لا يمكنك سرقة سؤالك الخاص!');
       } else if (res.reason === 'ALREADY_INTERCEPTED') {
@@ -285,7 +286,7 @@ export function QuestionModal({
         });
         setSession(updated);
         setFfaTimeLeft(newSec);
-        setModalToast('تم تفعيل «اتصل بصديق» (+٣٠ ثانية للعداد) 📞');
+        setModalToast('تم تفعيل «اتصل بصديق» (+٣٠ ثانية للعداد)');
       }
     }
   };
@@ -431,7 +432,7 @@ export function QuestionModal({
         <div className="question-stage-container" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100vh', width: '100%' }}>
           <div className="question-arena-card" style={{ padding: '40px 24px', textAlign: 'center', maxWidth: '520px', margin: 'auto' }}>
             <h2 style={{ fontSize: '1.4rem', fontWeight: 800, color: '#dc2626', marginBottom: '16px' }}>
-              ⚠️ بيانات هذا السؤال غير متاحة
+              بيانات هذا السؤال غير متاحة
             </h2>
             <p style={{ color: '#64748b', fontSize: '1rem', marginBottom: '24px' }}>
               تعذر تحميل نص السؤال أو فئته من قاعدة الأسئلة. يمكنك العودة إلى اللوحة واختيار سؤال آخر.
@@ -471,10 +472,15 @@ export function QuestionModal({
                     {attemptingPlayer?.name || 'اللاعب'}
                   </strong>
                   {activeQ?.phase === FFA_QUESTION_PHASES.INTERCEPT_THINKING && (
-                    <span style={{ color: '#ef4444', marginRight: '6px', fontSize: '0.82rem', fontWeight: 800 }}>⚡ سرقة خاطفة</span>
+                    <span style={{ color: '#ef4444', marginRight: '6px', fontSize: '0.82rem', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
+                      <Zap size={12} />
+                      <span>سرقة خاطفة</span>
+                    </span>
                   )}
                   {activeQ?.phase === FFA_QUESTION_PHASES.NORMAL_STEAL && (
-                    <span style={{ color: '#f59e0b', marginRight: '6px', fontSize: '0.82rem', fontWeight: 800 }}>🎯 فرصة سرقة</span>
+                    <span style={{ color: '#b45309', marginRight: '6px', fontSize: '0.82rem', fontWeight: 800 }}>
+                      فرصة سرقة
+                    </span>
                   )}
                 </>
               ) : (
@@ -559,7 +565,7 @@ export function QuestionModal({
               {(isFfa ? (activeQ?.timerRunning && !activeQ?.timerPaused) : timerRunning) ? <Pause size={18} /> : <Play size={18} />}
             </button>
 
-            <span className={`arena-timer-digits ${(isFfa ? ffaTimeLeft <= 5 : timeLeft <= 5) ? 'urgent' : ''} ${(isFfa ? ffaTimeLeft < 0 : timeLeft < 0) ? 'negative' : ''}`}>
+            <span className={`arena-timer-digits tabular-nums ${(isFfa ? ffaTimeLeft <= 5 : timeLeft <= 5) ? 'urgent' : ''} ${(isFfa ? ffaTimeLeft < 0 : timeLeft < 0) ? 'negative' : ''}`}>
               {isFfa ? formatTimer(ffaTimeLeft) : formattedTime}
             </span>
 
@@ -746,7 +752,7 @@ export function QuestionModal({
                           title="الرجوع للإجابة"
                           aria-label="الرجوع للإجابة"
                         >
-                          ✕
+                          <X size={16} />
                         </button>
                       </div>
 
@@ -773,7 +779,7 @@ export function QuestionModal({
                               </div>
                               <div className="who-choice-body">
                                 <strong className="who-choice-title">
-                                  {p.name} {isStarter ? '👑' : ''}
+                                  {p.name}
                                 </strong>
                                 <span className="who-choice-points" style={{ color: '#16a34a' }}>
                                   +{pts}
@@ -830,7 +836,7 @@ export function QuestionModal({
                                     <span>
                                       لم يجب أحد (0 نقطة)
                                       <span className="ffa-trap-alert">
-                                        {' • '}⚠️ وقع في الفخ: {trapTargetPlayer?.name || 'اللاعب المستهدف'} (-{basePoints})
+                                        {' • '}وقع في الفخ: {trapTargetPlayer?.name || 'اللاعب المستهدف'} (-{basePoints})
                                       </span>
                                     </span>
                                   );
@@ -851,12 +857,12 @@ export function QuestionModal({
                                     +<strong>{pts}</strong> نقطة لـ <strong style={{ color: winner?.color || '#007a3d' }}>{winner?.name}</strong>
                                     {willTriggerTrap && (
                                       <span className="ffa-trap-alert">
-                                        {' • '}⚠️ فخ على {trapTargetPlayer?.name || 'اللاعب المستهدف'} (-{basePoints})
+                                        {' • '}فخ على {trapTargetPlayer?.name || 'اللاعب المستهدف'} (-{basePoints})
                                       </span>
                                     )}
                                     {isTrappedWinner && (
                                       <span className="ffa-trap-neutralized">
-                                        {' • '}✓ أُبطل الفخ لإجابته الصحيحة
+                                        {' • '}أُبطل الفخ لإجابته الصحيحة
                                       </span>
                                     )}
                                   </span>
@@ -905,7 +911,7 @@ export function QuestionModal({
                           title="إخفاء التحديد"
                           aria-label="إخفاء التحديد"
                         >
-                          ✕
+                          <X size={16} />
                         </button>
                       </div>
 
@@ -1052,8 +1058,9 @@ export function QuestionModal({
                       <span>{player.name}</span>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                         {player.id === activeQ?.trapTargetPlayerId && Boolean(activeQ?.isTrapActive && !activeQ?.isShieldActive) && (
-                          <span style={{ fontSize: '0.74rem', background: 'rgba(239, 68, 68, 0.45)', color: '#fff', padding: '1px 6px', borderRadius: '10px' }} title="هذا اللاعب مستهدف بفخ!">
-                            💣 مفخوخ
+                          <span style={{ fontSize: '0.74rem', background: 'rgba(239, 68, 68, 0.45)', color: '#fff', padding: '1px 6px', borderRadius: '10px', display: 'inline-flex', alignItems: 'center', gap: '3px' }} title="هذا اللاعب مستهدف بفخ!">
+                            <Bomb size={12} />
+                            <span>مفخوخ</span>
                           </span>
                         )}
                         {isCurrentAttempt && (
@@ -1064,7 +1071,7 @@ export function QuestionModal({
                       </div>
                     </div>
 
-                    <div className="question-team-score" dir="ltr" style={{ color: playerColor }}>
+                    <div className="question-team-score tabular-nums" dir="ltr" style={{ color: playerColor }}>
                       {player.score ?? 0}
                     </div>
 
@@ -1143,7 +1150,7 @@ export function QuestionModal({
                   )}
                 </div>
 
-                <div className="question-team-score team-1" dir="ltr">
+                <div className="question-team-score tabular-nums team-1" dir="ltr">
                   {session.team_a_score ?? 0}
                 </div>
 
@@ -1229,7 +1236,7 @@ export function QuestionModal({
                   )}
                 </div>
 
-                <div className="question-team-score team-2" dir="ltr">
+                <div className="question-team-score tabular-nums team-2" dir="ltr">
                   {session.team_b_score ?? 0}
                 </div>
 

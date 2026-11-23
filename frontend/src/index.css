@@ -2716,7 +2716,7 @@ body {
 .question-screen-wrapper {
   position: fixed;
   inset: 0;
-  background: #ffffff;
+  background: var(--bg-main, #fbfaf8);
   z-index: 500;
   display: flex;
   flex-direction: column;
@@ -2790,7 +2790,7 @@ body {
 }
 
 .question-team-score.team-2 {
-  color: #d97706;
+  color: #b45309;
 }
 
 .question-team-assists-title {
@@ -2809,13 +2809,15 @@ body {
 }
 
 .question-assist-btn {
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 1rem;
+  font-size: 1.05rem;
   font-weight: 900;
   cursor: pointer;
   background: #ffffff;
@@ -2831,8 +2833,8 @@ body {
 }
 
 .question-assist-btn.available.team-2 {
-  border-color: #d97706;
-  color: #d97706;
+  border-color: #b45309;
+  color: #b45309;
   background: #fffbeb;
 }
 
@@ -2917,16 +2919,16 @@ body {
 /* Center: Question Arena Card Frame */
 .question-arena-card {
   flex: 1;
-  background: #ffffff;
-  border: 3.5px solid #10b981; /* Green curved outline matching the theme */
-  border-radius: 32px;
+  background: var(--modal-surface, #ffffff);
+  border: 2px solid var(--color-primary, #007a3d);
+  border-radius: var(--radius-xl, 28px);
   position: relative;
   padding: 44px 36px 40px 36px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.04);
+  box-shadow: 0 10px 40px rgba(15, 29, 46, 0.08), 0 2px 10px rgba(15, 29, 46, 0.04);
   min-height: 480px;
 }
 
@@ -3166,24 +3168,24 @@ body {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  padding: 12px 38px;
+  padding: 13px 38px;
   font-family: inherit;
-  font-size: 1.3rem;
-  font-weight: 900;
+  font-size: 1.25rem;
+  font-weight: 800;
   color: #ffffff;
-  background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
-  border: 2px solid rgba(255, 255, 255, 0.5);
-  border-radius: 9999px;
+  background: linear-gradient(135deg, var(--color-primary, #007a3d) 0%, #047857 100%);
+  border: 1.5px solid rgba(255, 255, 255, 0.45);
+  border-radius: var(--radius-pill);
   cursor: pointer;
-  box-shadow: 0 6px 20px rgba(2, 132, 199, 0.45);
+  box-shadow: 0 4px 18px rgba(0, 122, 61, 0.35);
   transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   animation: whoAnsweredPulse 2s infinite ease-in-out;
 }
 
 .btn-who-answered-trigger:hover {
-  transform: translateY(-2px) scale(1.03);
-  box-shadow: 0 10px 28px rgba(2, 132, 199, 0.6);
-  background: linear-gradient(135deg, #0369a1 0%, #075985 100%);
+  transform: translateY(-2px) scale(1.02);
+  box-shadow: 0 8px 24px rgba(0, 122, 61, 0.45);
+  background: linear-gradient(135deg, #047857 0%, #065f46 100%);
 }
 
 @keyframes whoAnsweredPulse {
@@ -3314,7 +3316,7 @@ body {
   box-shadow: 0 8px 22px rgba(245, 158, 11, 0.25);
 }
 .who-choice-btn.team-2 .who-choice-badge-icon {
-  color: #d97706;
+  color: #b45309;
 }
 
 /* Nobody Option (Slate gray) */
@@ -6080,5 +6082,174 @@ input:focus-visible,
   .category-center-unit {
     width: 175px;
     height: 230px;
+  }
+}
+
+/* ==========================================================================
+   Phase 5: Question Theatre, Victory Celebration & Confirmation Polish
+   ========================================================================== */
+
+/* Question Arena Card: Modern Theatre Staging */
+.question-arena-card {
+  background: var(--modal-surface, #ffffff);
+  border: 2px solid var(--color-primary, #007a3d);
+  box-shadow: 0 12px 48px rgba(15, 29, 46, 0.08), 0 2px 12px rgba(15, 29, 46, 0.04);
+  transition: all 0.25s ease;
+}
+
+/* Question Text: Clear, Fluid, Couch Party Ready */
+.arena-question-text {
+  font-size: clamp(1.4rem, 3.2vw, 2.5rem);
+  font-weight: 900;
+  color: var(--color-navy, #0f1d2e);
+  line-height: 1.55;
+  margin: 24px 0;
+  max-width: 880px;
+  width: 100%;
+}
+
+/* Timer Pill & Tabular Digits */
+.arena-top-timer-pill {
+  background: #1e293b;
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+}
+
+.arena-timer-digits.urgent {
+  color: #ef4444;
+  background: rgba(239, 68, 68, 0.16);
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+}
+
+/* Question Tactical Assists: Strict >= 44x44px Touch Target */
+.question-assist-btn {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Victory Celebration Modal Polish */
+.victory-celebration-card {
+  background: var(--modal-surface, #ffffff);
+  border: 2px solid var(--border-light, #e2e8f0);
+  border-radius: var(--radius-xl, 28px);
+  box-shadow: 0 25px 60px -15px rgba(15, 29, 46, 0.25);
+}
+
+/* Responsive Modal Styling for Mobile (< 768px) */
+@media (max-width: 767px) {
+  .question-screen-wrapper {
+    padding: 0 0 24px 0;
+  }
+
+  .question-stage-layout {
+    flex-direction: column-reverse;
+    padding: 10px 12px 20px 12px;
+    gap: 16px;
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  .question-arena-card {
+    padding: 34px 16px 28px 16px;
+    min-height: auto;
+    border-radius: 20px;
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  .arena-top-timer-pill {
+    top: -18px;
+    padding: 5px 14px;
+    gap: 10px;
+  }
+
+  .arena-timer-digits {
+    font-size: 1.15rem;
+  }
+
+  .arena-top-points-pill {
+    top: -14px;
+    right: 12px;
+    padding: 4px 12px;
+    font-size: 0.82rem;
+  }
+
+  .arena-top-category-pill {
+    top: -14px;
+    left: 12px;
+    padding: 3px 12px;
+    font-size: 0.8rem;
+  }
+
+  .arena-question-text {
+    font-size: clamp(1.2rem, 5vw, 1.75rem);
+    margin: 18px 0 16px 0;
+    line-height: 1.5;
+  }
+
+  .question-teams-sidebar {
+    width: 100%;
+    flex-direction: row;
+    justify-content: space-around;
+    padding: 14px 10px;
+    border-radius: 18px;
+    gap: 10px;
+    box-sizing: border-box;
+  }
+
+  .question-team-block {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .question-team-capsule {
+    font-size: 0.82rem;
+    padding: 3px 10px;
+  }
+
+  .question-team-score {
+    font-size: 1.8rem;
+  }
+
+  .question-team-assists-row {
+    gap: 6px;
+  }
+
+  .question-assist-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .who-answered-panel {
+    padding: 14px 10px;
+    border-radius: 18px;
+  }
+
+  .who-answered-options-grid {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .who-choice-btn {
+    padding: 10px 12px;
+    flex-direction: row;
+    text-align: right;
+    justify-content: flex-start;
+  }
+
+  .who-choice-body {
+    align-items: flex-start;
+  }
+
+  .arena-bottom-reveal-btn {
+    padding: 10px 28px;
+    font-size: 1.1rem;
   }
 }

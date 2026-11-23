@@ -1609,7 +1609,7 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
       {/* Victory Celebration Modal */}
       {showVictory && (
         <div className="modal-overlay">
-          <div className="modal-content" style={{ textAlign: 'center', maxWidth: '600px', padding: '44px 32px' }}>
+          <div className="modal-content victory-celebration-card" style={{ textAlign: 'center', maxWidth: '600px', padding: '44px 32px' }}>
             <div style={{ marginBottom: '16px' }}>
               <Trophy size={68} color="#f59e0b" style={{ margin: '0 auto', filter: 'drop-shadow(0 4px 16px rgba(245, 158, 11, 0.35))' }} />
             </div>
@@ -1684,12 +1684,12 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
               }}>
                 <div>
                   <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#dc2626' }}>{session.team_a_name}</div>
-                  <div style={{ fontSize: '3rem', fontWeight: 900, color: '#dc2626', direction: 'ltr', unicodeBidi: 'isolate' }}>{session.team_a_score ?? 0}</div>
+                  <div className="tabular-nums" style={{ fontSize: '3rem', fontWeight: 900, color: '#dc2626', direction: 'ltr', unicodeBidi: 'isolate' }}>{session.team_a_score ?? 0}</div>
                 </div>
                 <div style={{ borderLeft: '2px solid var(--border-color)' }} />
                 <div>
                   <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#b45309' }}>{session.team_b_name}</div>
-                  <div style={{ fontSize: '3rem', fontWeight: 900, color: '#b45309', direction: 'ltr', unicodeBidi: 'isolate' }}>{session.team_b_score ?? 0}</div>
+                  <div className="tabular-nums" style={{ fontSize: '3rem', fontWeight: 900, color: '#b45309', direction: 'ltr', unicodeBidi: 'isolate' }}>{session.team_b_score ?? 0}</div>
                 </div>
               </div>
             )}
