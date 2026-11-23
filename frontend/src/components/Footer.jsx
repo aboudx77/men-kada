@@ -8,7 +8,6 @@ import {
   Play,
   Heart,
   Mail,
-  Sparkles,
   Award,
   ChevronLeft
 } from 'lucide-react';
@@ -203,7 +202,7 @@ export function Footer({
                 <span dir="ltr">menqada@gmail.com</span>
               </a>
               <div className="footer-version-tag">
-                <Sparkles size={13} />
+                <Award size={13} />
                 <span>الإصدار V2.0 • مين قدا</span>
               </div>
             </div>

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, BookOpen, Sparkles } from 'lucide-react';
+import { X, BookOpen, Zap } from 'lucide-react';
 import TacticalCardIcon from './TacticalCardIcon';
 import { TACTICAL_CARDS } from '../data/categories';
 import useModalBehavior from '../hooks/useModalBehavior';
@@ -71,7 +71,7 @@ function InfoModal({ isOpen, onClose, initialTab = 'rules' }) {
                 gap: '8px'
               }}
             >
-              <Sparkles size={16} />
+              <Zap size={16} />
               <span>شرح الكروت التكتيكية الـ ٨</span>
             </button>
           </div>

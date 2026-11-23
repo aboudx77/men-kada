@@ -534,16 +534,15 @@ function SetupPage({ onStartGame, onBack }) {
                         <div style={{ marginBottom: '18px' }}>
                           <input
                             type="text"
-                            className="pill-input"
+                            className={`pill-input ${invalidPlayerIndices.includes(pIdx) ? 'is-invalid' : ''}`}
                             value={player.name}
                             maxLength={40}
                             onChange={(e) => handleFfaPlayerNameChange(pIdx, e.target.value)}
                             placeholder={`اسم اللاعب ${pIdx + 1}`}
-                            style={invalidPlayerIndices.includes(pIdx) ? { borderColor: '#ef4444', background: '#fef2f2' } : {}}
                             required
                           />
                           {invalidPlayerIndices.includes(pIdx) && (
-                            <div style={{ color: '#dc2626', fontSize: '0.82rem', fontWeight: 700, marginTop: '6px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                            <div className="setup-field-error-text">
                               <AlertCircle size={14} />
                               <span>يرجى إدخال اسم للاعب</span>
                             </div>
@@ -559,22 +558,7 @@ function SetupPage({ onStartGame, onBack }) {
                           </div>
 
                           {ffaCardError?.playerIndex === pIdx && (
-                            <div
-                              role="alert"
-                              style={{
-                                color: '#dc2626',
-                                background: '#fef2f2',
-                                border: '1px solid #fca5a5',
-                                borderRadius: '8px',
-                                padding: '4px 10px',
-                                fontSize: '0.82rem',
-                                fontWeight: 700,
-                                marginBottom: '8px',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '6px'
-                              }}
-                            >
+                            <div role="alert" className="setup-card-alert danger">
                               <AlertCircle size={14} />
                               <span>{ffaCardError.message}</span>
                             </div>
@@ -638,22 +622,7 @@ function SetupPage({ onStartGame, onBack }) {
                   </div>
 
                   {missingStarterSelection && (
-                    <div
-                      role="alert"
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '8px',
-                        background: '#fee2e2',
-                        border: '1px solid #f87171',
-                        color: '#991b1b',
-                        borderRadius: '999px',
-                        padding: '6px 16px',
-                        marginBottom: '14px',
-                        fontSize: '0.9rem',
-                        fontWeight: 800
-                      }}
-                    >
+                    <div role="alert" className="setup-starter-error-pill">
                       <AlertCircle size={16} />
                       <span>يرجى تحديد طريقة اختيار اللاعب الأول قبل بدء اللعبة!</span>
                     </div>
@@ -792,44 +761,14 @@ function SetupPage({ onStartGame, onBack }) {
                     </div>
 
                     {teamCardError?.team === 'A' && (
-                      <div
-                        role="alert"
-                        style={{
-                          color: '#dc2626',
-                          background: '#fef2f2',
-                          border: '1px solid #fca5a5',
-                          borderRadius: '8px',
-                          padding: '4px 10px',
-                          fontSize: '0.82rem',
-                          fontWeight: 700,
-                          marginBottom: '8px',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '6px'
-                        }}
-                      >
+                      <div role="alert" className="setup-card-alert danger">
                         <AlertCircle size={14} />
                         <span>{teamCardError.message}</span>
                       </div>
                     )}
 
                     {(emptyTeamCardSide === 'A' || emptyTeamCardSide === 'both') && (
-                      <div
-                        role="alert"
-                        style={{
-                          color: '#dc2626',
-                          background: '#fef2f2',
-                          border: '1px solid #fca5a5',
-                          borderRadius: '8px',
-                          padding: '4px 10px',
-                          fontSize: '0.82rem',
-                          fontWeight: 700,
-                          marginBottom: '8px',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '6px'
-                        }}
-                      >
+                      <div role="alert" className="setup-card-alert danger">
                         <AlertCircle size={14} />
                         <span>يرجى اختيار كارت واحد على الأقل لهذا الفريق</span>
                       </div>
@@ -903,44 +842,14 @@ function SetupPage({ onStartGame, onBack }) {
                     </div>
 
                     {teamCardError?.team === 'B' && (
-                      <div
-                        role="alert"
-                        style={{
-                          color: '#b45309',
-                          background: '#fffbeb',
-                          border: '1px solid #fcd34d',
-                          borderRadius: '8px',
-                          padding: '4px 10px',
-                          fontSize: '0.82rem',
-                          fontWeight: 700,
-                          marginBottom: '8px',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '6px'
-                        }}
-                      >
+                      <div role="alert" className="setup-card-alert warning">
                         <AlertCircle size={14} />
                         <span>{teamCardError.message}</span>
                       </div>
                     )}
 
                     {(emptyTeamCardSide === 'B' || emptyTeamCardSide === 'both') && (
-                      <div
-                        role="alert"
-                        style={{
-                          color: '#b45309',
-                          background: '#fffbeb',
-                          border: '1px solid #fcd34d',
-                          borderRadius: '8px',
-                          padding: '4px 10px',
-                          fontSize: '0.82rem',
-                          fontWeight: 700,
-                          marginBottom: '8px',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '6px'
-                        }}
-                      >
+                      <div role="alert" className="setup-card-alert warning">
                         <AlertCircle size={14} />
                         <span>يرجى اختيار كارت واحد على الأقل لهذا الفريق</span>
                       </div>
@@ -985,24 +894,7 @@ function SetupPage({ onStartGame, onBack }) {
 
             {/* Form-Level Error Banner */}
             {formError && (
-              <div
-                role="alert"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '8px',
-                  background: '#fef2f2',
-                  border: '1.5px solid #ef4444',
-                  borderRadius: '16px',
-                  padding: '12px 20px',
-                  marginBottom: '20px',
-                  color: '#b91c1c',
-                  fontWeight: 800,
-                  fontSize: '1rem',
-                  boxShadow: '0 2px 8px rgba(239, 68, 68, 0.15)'
-                }}
-              >
+              <div role="alert" className="setup-form-error-banner">
                 <AlertCircle size={20} />
                 <span>{formError}</span>
               </div>

@@ -240,14 +240,14 @@ export function LegalModal({ isOpen, onClose, initialTab = 'terms' }) {
               </p>
 
               <div style={{ background: '#f8fafc', padding: '16px 20px', borderRadius: '16px', border: '1px solid #e2e8f0', marginBottom: '14px' }}>
-                <h4 style={{ fontWeight: 800, color: '#1e293b', marginBottom: '6px' }}>🎯 رسالتنا وهدفنا:</h4>
+                <h4 style={{ fontWeight: 800, color: '#1e293b', marginBottom: '6px' }}>رسالتنا وهدفنا:</h4>
                 <p style={{ color: '#64748b', fontSize: '0.93rem', lineHeight: '1.65' }}>
                   إحياء الذاكرة والتراث والهوية السورية الأصيلة من خلال التنافس الذكي واللحظات الممتعة بين الأصدقاء والعائلات في سهراتهم وجلساتهم.
                 </p>
               </div>
 
               <div style={{ background: '#f0fdf4', padding: '16px 20px', borderRadius: '16px', border: '1px solid #bbf7d0' }}>
-                <h4 style={{ fontWeight: 800, color: '#166534', marginBottom: '6px' }}>🇸🇾 أصالة من كل المحافظات:</h4>
+                <h4 style={{ fontWeight: 800, color: '#166534', marginBottom: '6px' }}>أصالة من كل المحافظات:</h4>
                 <p style={{ color: '#15803d', fontSize: '0.93rem', lineHeight: '1.65' }}>
                   تضم اللعبة فئات تشمل دمشق، حلب، حمص، حماة، اللاذقية، طرطوس، السويداء، درعا، دير الزور، الرقة، الحسكة، وإدلب والقنيطرة، لتعكس فسيفساء التراث السوري العظيم.
                 </p>

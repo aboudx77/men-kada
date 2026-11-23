@@ -1591,7 +1591,7 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
               if (isFfa && !isCommitted) {
                 setSession(prev => cancelFfaActiveQuestion(prev));
                 if (wasRevealedAndBurned) {
-                  setBoardToast('⚠️ تم حرق السؤال بعد كشف إجابته دون احتساب أي نقاط، وانتقل الدور للاعب التالي.');
+                  setBoardToast('تم حرق السؤال بعد كشف إجابته دون احتساب أي نقاط، وانتقل الدور للاعب التالي.');
                 }
               }
             }}
