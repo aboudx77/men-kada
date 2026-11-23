@@ -13,6 +13,42 @@ export const SESSION_STORAGE_KEY = 'men_kada_active_session';
 export const VIEW_STORAGE_KEY = 'men_kada_current_view';
 
 /**
+ * Whitelist of valid persistent columns in the Supabase `game_sessions` table.
+ * Used to filter out transient RPC action parameters (such as award_points, winner_team, etc.)
+ * before sending direct table updates to avoid PostgREST PGRST204 (status 400) schema errors.
+ */
+export const VALID_GAME_SESSION_COLUMNS = Object.freeze(new Set([
+  'round_id',
+  'team_a_name',
+  'team_b_name',
+  'team_a_score',
+  'team_b_score',
+  'team_a_cards',
+  'team_b_cards',
+  'current_turn',
+  'used_questions',
+  'used_tiles',
+  'status'
+]));
+
+/**
+ * Sanitizes an update payload to retain only columns that exist in `game_sessions`.
+ * 
+ * @param {Object} payload
+ * @returns {Object} Clean payload containing only persistent table columns
+ */
+export function sanitizeGameSessionPayload(payload) {
+  if (!payload || typeof payload !== 'object') return {};
+  const clean = {};
+  for (const [key, val] of Object.entries(payload)) {
+    if (VALID_GAME_SESSION_COLUMNS.has(key)) {
+      clean[key] = val;
+    }
+  }
+  return clean;
+}
+
+/**
  * Determines whether a session ID represents a local (offline or guest) session.
  * 
  * @param {string|number|null|undefined} id
@@ -88,7 +124,18 @@ export function saveSessionSecret(sessionId, secret) {
 export function getSessionSecret(sessionId) {
   try {
     if (typeof sessionStorage !== 'undefined' && sessionId) {
-      return sessionStorage.getItem(`${SESSION_SECRET_PREFIX}${sessionId}`) || null;
+      const direct = sessionStorage.getItem(`${SESSION_SECRET_PREFIX}${sessionId}`);
+      if (direct) return direct;
+    }
+    // Fallback: check active session in sessionStorage
+    if (typeof sessionStorage !== 'undefined') {
+      const activeStr = sessionStorage.getItem('men_kada_active_session');
+      if (activeStr) {
+        const active = JSON.parse(activeStr);
+        if (active && (active.id === sessionId || !sessionId)) {
+          return active._hostSecret || active._teamAToken || active._teamBToken || null;
+        }
+      }
     }
   } catch {
     return null;
@@ -308,12 +355,20 @@ export async function updateGameSession(sessionId, updates = {}, customClient = 
         .filter(n => !isNaN(n));
     }
 
+    // Format question_id to numeric integer if present
+    if (payload.question_id !== undefined && payload.question_id !== null) {
+      const parsedQid = typeof payload.question_id === 'number'
+        ? payload.question_id
+        : parseInt(String(payload.question_id).replace(/[^0-9]/g, ''), 10);
+      payload.question_id = Number.isFinite(parsedQid) ? parsedQid : null;
+    }
+
     // If client supports RPC and is the production Supabase client, prioritize secure action submission
     if (typeof client?.rpc === 'function') {
       let action = 'SYNC_STATE';
       if (payload.status === 'finished') {
         action = 'FINISH_GAME';
-      } else if (payload.used_tiles || payload.tile_id) {
+      } else if (payload.tile_id || (payload.question_id && payload.points !== undefined)) {
         action = 'ANSWER_QUESTION';
       } else if (payload.card_id && payload.team_side) {
         action = 'USE_CARD';
@@ -323,6 +378,8 @@ export async function updateGameSession(sessionId, updates = {}, customClient = 
         action = 'SWITCH_TURN';
       } else if ((payload.team_a_score !== undefined || payload.team_b_score !== undefined) && !payload.used_tiles) {
         action = 'ADJUST_SCORE';
+      } else {
+        action = 'SYNC_STATE';
       }
 
       const res = await submitSecureAction(sessionId, action, payload, client);
@@ -332,15 +389,21 @@ export async function updateGameSession(sessionId, updates = {}, customClient = 
     }
 
     // Direct table update (fallback for mock test clients or unmigrated environments)
+    // Sanitize payload to only existing columns in game_sessions to prevent PostgREST PGRST204 errors
+    const cleanPayload = sanitizeGameSessionPayload(payload);
+    if (Object.keys(cleanPayload).length === 0) {
+      return true;
+    }
+
     const { error } = await client
       .from('game_sessions')
-      .update(payload)
+      .update(cleanPayload)
       .eq('id', sessionId);
 
     if (error) {
       // Graceful fallback if remote database schema has not yet applied the used_tiles migration (PGRST204)
-      if (error.code === 'PGRST204' && 'used_tiles' in payload) {
-        const { used_tiles: _omitted, ...fallbackPayload } = payload;
+      if (error.code === 'PGRST204' && 'used_tiles' in cleanPayload) {
+        const { used_tiles: _omitted, ...fallbackPayload } = cleanPayload;
         const retryResult = await client
           .from('game_sessions')
           .update(fallbackPayload)

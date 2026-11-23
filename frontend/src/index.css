@@ -5686,19 +5686,19 @@ input:focus-visible,
 /* Responsive Modal Styling for Mobile (< 768px) */
 @media (max-width: 767px) {
   .question-screen-wrapper {
-    padding: 0 0 24px 0;
+    padding: 0 0 16px 0;
   }
 
   .question-stage-layout {
     flex-direction: column-reverse;
-    padding: 10px 12px 20px 12px;
-    gap: 16px;
+    padding: 6px 10px 14px 10px;
+    gap: 10px;
     width: 100%;
     box-sizing: border-box;
   }
 
   .question-arena-card {
-    padding: 34px 16px 28px 16px;
+    padding: 26px 14px 18px 14px;
     min-height: auto;
     border-radius: 20px;
     width: 100%;
@@ -5706,33 +5706,64 @@ input:focus-visible,
   }
 
   .arena-top-timer-pill {
-    top: -18px;
-    padding: 5px 14px;
-    gap: 10px;
+    top: -16px;
+    padding: 4px 12px;
+    gap: 8px;
   }
 
   .arena-timer-digits {
-    font-size: 1.15rem;
+    font-size: 1.1rem;
   }
 
   .arena-top-points-pill {
-    top: -14px;
-    right: 12px;
-    padding: 4px 12px;
-    font-size: 0.82rem;
+    top: -13px;
+    right: 10px;
+    padding: 3px 10px;
+    font-size: 0.78rem;
   }
 
   .arena-top-category-pill {
-    top: -14px;
-    left: 12px;
-    padding: 3px 12px;
-    font-size: 0.8rem;
+    top: -13px;
+    left: 10px;
+    padding: 3px 10px;
+    font-size: 0.78rem;
   }
 
   .arena-question-text {
-    font-size: clamp(1.2rem, 5vw, 1.75rem);
-    margin: 18px 0 16px 0;
-    line-height: 1.5;
+    font-size: clamp(1.15rem, 4.5vw, 1.55rem);
+    margin: 10px 0 10px 0;
+    line-height: 1.45;
+  }
+
+  .arena-answer-box {
+    padding: 8px 16px;
+    margin-bottom: 8px;
+    border-radius: 12px;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  .arena-answer-label {
+    font-size: 0.76rem;
+    margin-bottom: 2px;
+  }
+
+  .arena-answer-content {
+    font-size: 1.15rem;
+    line-height: 1.35;
+  }
+
+  .btn-who-answered-trigger {
+    padding: 10px 24px;
+    font-size: 1.05rem;
+    min-height: 44px;
+    margin-top: 4px;
+  }
+
+  .arena-bottom-reveal-btn {
+    padding: 9px 28px;
+    font-size: 1.05rem;
+    min-height: 44px;
   }
 
   .question-teams-sidebar {

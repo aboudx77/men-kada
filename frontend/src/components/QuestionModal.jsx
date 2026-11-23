@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Pause,
   Play,
@@ -20,7 +20,6 @@ import {
 import TacticalCardIcon from './TacticalCardIcon';
 import { getCategoryShortName } from '../data/categories';
 import logoMain from '../assets/logo-transparent.webp';
-import useModalBehavior from '../hooks/useModalBehavior';
 import useQuestionTimer, { formatTimer } from '../features/game/hooks/useQuestionTimer';
 import { validateModalCardActivation } from '../features/game/logic/cardRules';
 import { evaluateAwardPoints, evaluateTrapPenalty } from '../features/game/logic/gameRules';
@@ -67,7 +66,14 @@ export function QuestionModal({
   const currentPoints = isDouble ? (basePoints * 2) : basePoints;
   const ffaPoints = currentPoints;
 
-  const initialDuration = question?.time_limit || question?.timer || 30;
+  // Automatically scale question duration by difficulty tier: 200 pts -> 30s, 400 pts -> 60s, 800 pts -> 90s
+  const getTierInitialDuration = (pts) => {
+    if (pts >= 800) return 90;
+    if (pts >= 400) return 60;
+    return 30;
+  };
+  const initialDuration = question?.time_limit || question?.timer || getTierInitialDuration(basePoints);
+
   const [showAnswer, setShowAnswer] = useState(() => isFfa ? Boolean(session?.active_question?.show_answer) : false);
   const [showWhoAnswered, setShowWhoAnswered] = useState(() => isFfa ? Boolean(session?.active_question?.show_who_answered || session?.active_question?.pending_winner_id) : false);
   const [showAiHint, setShowAiHint] = useState(false);
@@ -92,8 +98,76 @@ export function QuestionModal({
     isFreezeActive
   });
 
-  // Lock body scroll while modal is active & listen to Escape key
-  useModalBehavior(true, onClose);
+  // Lock body scroll while question modal is mounted
+  useEffect(() => {
+    const originalOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = originalOverflow;
+    };
+  }, []);
+
+  // Block direct Escape key cheat dismissal and guide player
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (showAnswer) {
+          setModalToast('لا يمكن الهروب بعد كشف الإجابة! اختر الفريق الفائز أو انقر «الرجوع للوحة» لحرق السؤال.');
+        } else {
+          setModalToast('للرجوع إلى لوحة اللعب، يرجى النقر على زر «الرجوع للوحة» في الشريط العلوي.');
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [showAnswer]);
+
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const showAnswerRef = useRef(showAnswer);
+  showAnswerRef.current = showAnswer;
+
+  // Trap browser back button (popstate) to prevent accidental app exit on mobile swipe/back
+  useEffect(() => {
+    let closedByBack = false;
+    let isMounted = true;
+
+    try {
+      window.history.pushState({ modal: 'question_stage_trap' }, document.title);
+    } catch {
+      // history API unavailable
+    }
+
+    const handlePopState = (e) => {
+      if (!isMounted) return;
+      if (e.state?.modal !== 'question_stage_trap') {
+        closedByBack = true;
+        onCloseRef.current?.({ committed: false, showAnswer: showAnswerRef.current });
+      }
+    };
+
+    // Delay listener registration slightly to allow React StrictMode dev-cycle to settle
+    const settleTimer = setTimeout(() => {
+      if (isMounted) {
+        window.addEventListener('popstate', handlePopState);
+      }
+    }, 150);
+
+    return () => {
+      isMounted = false;
+      clearTimeout(settleTimer);
+      window.removeEventListener('popstate', handlePopState);
+      if (!closedByBack && window.history.state?.modal === 'question_stage_trap') {
+        try {
+          window.history.back();
+        } catch {
+          // history API unavailable
+        }
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!modalToast) return;
@@ -526,8 +600,8 @@ export function QuestionModal({
           )}
           <button
             type="button"
-            className="seenjeem-nav-btn"
-            onClick={() => onClose?.()}
+            className="seenjeem-nav-btn arena-btn-icon-back"
+            onClick={() => onClose?.({ committed: false, showAnswer })}
             title="الرجوع إلى لوحة الأسئلة"
             aria-label="الرجوع إلى لوحة الأسئلة"
           >

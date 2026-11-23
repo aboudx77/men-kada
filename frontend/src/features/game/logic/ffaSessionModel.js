@@ -700,7 +700,13 @@ export function openFfaQuestionInSession(session, {
     ? question.points
     : 200;
 
-  const initialDuration = question.time_limit || FFA_TIMERS.PRIMARY_DURATION;
+  const getFfaTierDuration = (p) => {
+    if (p >= 800) return 90;
+    if (p >= 400) return 60;
+    return FFA_TIMERS.PRIMARY_DURATION;
+  };
+
+  const initialDuration = question.time_limit || getFfaTierDuration(basePoints);
 
   // A Trap only activates for this question if the question's actual primary/current-turn player
   // matches the explicitly selected trap target!

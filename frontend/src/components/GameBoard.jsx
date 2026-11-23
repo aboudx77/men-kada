@@ -744,51 +744,48 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
     penalizedTeam
   }) => {
     const answeredTileId = tileId || activeQuestion?.tileId;
+    const answeredQuestionId = questionId || activeQuestion?.originalDbId || activeQuestion?.originalQuestionId || activeQuestion?.id;
     setActiveQuestion(null);
 
     const idsToAdd = Array.from(new Set([questionId, originalQuestionId, activeQuestion?.id].filter(Boolean)));
+    const prevUsed = session?.used_questions || [];
+    const prevUsedTiles = session?.used_tiles || [];
+    const newUsed = Array.from(new Set([...prevUsed, ...idsToAdd]));
+    const newUsedTiles = answeredTileId
+      ? Array.from(new Set([...prevUsedTiles, answeredTileId]))
+      : prevUsedTiles;
 
-    setSession(prev => {
-      const prevUsed = prev.used_questions || [];
-      const prevUsedTiles = prev.used_tiles || [];
-      const newUsed = Array.from(new Set([...prevUsed, ...idsToAdd]));
-      const newUsedTiles = answeredTileId
-        ? Array.from(new Set([...prevUsedTiles, answeredTileId]))
-        : prevUsedTiles;
-
-      const resolvedPenalizedTeam = penalizedTeam || activeQuestion?.teamSide || prev.current_turn;
-      const { newScoreA, newScoreB } = calculateScoreResult({
-        currentScoreA: prev.team_a_score ?? 0,
-        currentScoreB: prev.team_b_score ?? 0,
-        isCorrect: correct,
-        points: points,
-        awardPoints: awardPoints,
-        penaltyPoints: penaltyPoints,
-        winnerTeam: winnerTeam,
-        penalizedTeam: resolvedPenalizedTeam
-      });
-
-      const nextTurn = getNextTurn(prev.current_turn);
-
-      const updatePayload = {
-        used_questions: newUsed,
-        used_tiles: newUsedTiles,
-        team_a_score: newScoreA,
-        team_b_score: newScoreB,
-        current_turn: nextTurn,
-        points,
-        award_points: awardPoints,
-        penalty_points: penaltyPoints,
-        winner_team: winnerTeam,
-        penalized_team: resolvedPenalizedTeam,
-        question_id: activeQuestion?.id || questionId,
-        tile_id: answeredTileId
-      };
-
-      updateGameSession(prev?.id, updatePayload);
-
-      return { ...prev, ...updatePayload };
+    const resolvedPenalizedTeam = penalizedTeam || activeQuestion?.teamSide || session?.current_turn;
+    const { newScoreA, newScoreB } = calculateScoreResult({
+      currentScoreA: session?.team_a_score ?? 0,
+      currentScoreB: session?.team_b_score ?? 0,
+      isCorrect: correct,
+      points: points,
+      awardPoints: awardPoints,
+      penaltyPoints: penaltyPoints,
+      winnerTeam: winnerTeam,
+      penalizedTeam: resolvedPenalizedTeam
     });
+
+    const nextTurn = getNextTurn(session?.current_turn);
+
+    const updatePayload = {
+      used_questions: newUsed,
+      used_tiles: newUsedTiles,
+      team_a_score: newScoreA,
+      team_b_score: newScoreB,
+      current_turn: nextTurn,
+      points,
+      award_points: awardPoints,
+      penalty_points: penaltyPoints,
+      winner_team: winnerTeam,
+      penalized_team: resolvedPenalizedTeam,
+      question_id: answeredQuestionId,
+      tile_id: answeredTileId
+    };
+
+    setSession(prev => ({ ...prev, ...updatePayload }));
+    updateGameSession(session?.id, updatePayload);
   };
 
   const sortedFfaPlayers = isFfa
@@ -1581,17 +1578,92 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
                 closeReason.committed === true &&
                 !('nativeEvent' in closeReason)
               );
-              const wasRevealedAndBurned = Boolean(
-                !isCommitted &&
-                isFfa &&
-                (currentActiveQuestion?.show_answer || session?.active_question?.show_answer) &&
-                !(currentActiveQuestion?.resolved || session?.active_question?.resolved)
+              const isRevealed = Boolean(
+                closeReason?.showAnswer ||
+                currentActiveQuestion?.show_answer ||
+                session?.active_question?.show_answer
               );
+              const isResolved = Boolean(
+                currentActiveQuestion?.resolved ||
+                session?.active_question?.resolved
+              );
+              const wasRevealedAndBurned = !isCommitted && isRevealed && !isResolved;
+
               setActiveQuestion(null);
-              if (isFfa && !isCommitted) {
-                setSession(prev => cancelFfaActiveQuestion(prev));
-                if (wasRevealedAndBurned) {
-                  setBoardToast('تم حرق السؤال بعد كشف إجابته دون احتساب أي نقاط، وانتقل الدور للاعب التالي.');
+
+              if (isFfa) {
+                if (!isCommitted) {
+                  setSession(prev => cancelFfaActiveQuestion(prev));
+                  if (wasRevealedAndBurned) {
+                    setBoardToast('تم حرق السؤال بعد كشف إجابته دون احتساب أي نقاط، وانتقل الدور للاعب التالي.');
+                  }
+                }
+              } else {
+                // Team Mode: Enforce burn after reveal & refund before reveal
+                if (!isCommitted) {
+                  if (wasRevealedAndBurned) {
+                    // Burn question permanently to block cheating after answer reveal
+                    const answeredTileId = currentActiveQuestion?.tileId;
+                    const qId = currentActiveQuestion?.id;
+                    const idsToAdd = Array.from(new Set([
+                      qId,
+                      currentActiveQuestion?.originalDbId,
+                      currentActiveQuestion?.originalQuestionId
+                    ].filter(Boolean)));
+
+                    const prevUsed = session?.used_questions || [];
+                    const prevUsedTiles = session?.used_tiles || [];
+                    const newUsed = Array.from(new Set([...prevUsed, ...idsToAdd]));
+                    const newUsedTiles = answeredTileId
+                      ? Array.from(new Set([...prevUsedTiles, answeredTileId]))
+                      : prevUsedTiles;
+                    const nextTurn = getNextTurn(session?.current_turn);
+
+                    const updatePayload = {
+                      used_questions: newUsed,
+                      used_tiles: newUsedTiles,
+                      current_turn: nextTurn
+                    };
+
+                    setSession(prev => ({ ...prev, ...updatePayload }));
+                    updateGameSession(session?.id, updatePayload);
+                    setBoardToast('تم حرق السؤال بعد كشف إجابته دون احتساب أي نقاط، وانتقل الدور للفريق التالي.');
+                  } else {
+                    // Closed before reveal: refund pending staged assistance cards
+                    if (
+                      currentActiveQuestion?.appliedDouble ||
+                      currentActiveQuestion?.appliedShield ||
+                      currentActiveQuestion?.appliedFreeze ||
+                      currentActiveQuestion?.appliedTrap
+                    ) {
+                      setSession(prev => {
+                        let cardsA = [...(prev.team_a_cards || [])];
+                        let cardsB = [...(prev.team_b_cards || [])];
+                        const isTeamA = currentActiveQuestion.teamSide === 'Team A';
+
+                        if (currentActiveQuestion.appliedDouble) {
+                          if (isTeamA) cardsA.push('double'); else cardsB.push('double');
+                        }
+                        if (currentActiveQuestion.appliedShield) {
+                          if (isTeamA) cardsA.push('shield'); else cardsB.push('shield');
+                        }
+                        if (currentActiveQuestion.appliedFreeze) {
+                          if (isTeamA) cardsA.push('freeze'); else cardsB.push('freeze');
+                        }
+                        if (currentActiveQuestion.appliedTrap) {
+                          if (isTeamA) cardsB.push('trap'); else cardsA.push('trap');
+                        }
+
+                        cardsA = Array.from(new Set(cardsA));
+                        cardsB = Array.from(new Set(cardsB));
+
+                        const updatePayload = { team_a_cards: cardsA, team_b_cards: cardsB };
+                        updateGameSession(prev?.id, updatePayload);
+                        return { ...prev, ...updatePayload };
+                      });
+                      setBoardToast('تمت استعادة وسائل المساعدة المعلقة بنجاح.');
+                    }
+                  }
                 }
               }
             }}
