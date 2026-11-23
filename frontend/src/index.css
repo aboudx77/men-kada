@@ -1573,11 +1573,15 @@ body {
 /* ======================================================== */
 .seenjeem-game-screen {
   min-height: 100vh;
-  background: #ffffff;
+  background: var(--bg-main, #fbfaf8);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   padding: 0 20px 24px;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-x: hidden;
 }
 
 /* 1. TOP HEADER BAR (Syrian Green Theme matching site) */
@@ -2045,7 +2049,7 @@ body {
 }
 
 .side-left .stepper-circle-btn {
-  background: #d97706;
+  background: #b45309;
   color: #ffffff;
 }
 
@@ -2064,7 +2068,7 @@ body {
 }
 
 .stepper-val.team-2-score {
-  color: #d97706;
+  color: #b45309;
 }
 
 .team-assists-box {
@@ -2116,10 +2120,10 @@ body {
 }
 
 .assist-badge-circle.team-2-border.available {
-  border: 2px solid #d97706;
-  color: #d97706;
+  border: 2px solid #b45309;
+  color: #b45309;
   background: #fffbeb;
-  box-shadow: 0 1px 4px rgba(217, 119, 6, 0.15);
+  box-shadow: 0 1px 4px rgba(180, 83, 9, 0.15);
 }
 
 .assist-badge-circle.team-2-border.available:hover {
@@ -5700,5 +5704,381 @@ input:focus-visible,
   }
   .category-toolbar-actions {
     justify-content: space-between;
+  }
+}
+
+/* ==========================================================================
+   Phase 4: Couch Party TV HUD, Mobile Category Switcher & Separated Actions
+   ========================================================================== */
+
+/* Couch Party TV Turn Indicator */
+.tv-turn-indicator {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1.5px solid rgba(255, 255, 255, 0.32);
+  border-radius: var(--radius-pill);
+  padding: 5px 14px 5px 8px;
+  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.25), 0 2px 8px rgba(0, 0, 0, 0.12);
+  transition: all 0.25s ease;
+}
+
+.tv-turn-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.turn-title-label {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.88);
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+}
+
+.turn-team-name-tv {
+  font-size: 1.05rem;
+  font-weight: 900;
+  padding: 3px 12px;
+  border-radius: 9999px;
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+  line-height: 1.3;
+}
+
+.turn-team-a .turn-team-name-tv {
+  background: #dc2626;
+  color: #ffffff;
+  box-shadow: 0 1px 4px rgba(220, 38, 38, 0.4);
+}
+
+.turn-team-b .turn-team-name-tv {
+  background: #b45309;
+  color: #ffffff;
+  box-shadow: 0 1px 4px rgba(180, 83, 9, 0.4);
+}
+
+.turn-ffa .turn-team-name-tv {
+  background: #047857;
+  color: #ffffff;
+  box-shadow: 0 1px 4px rgba(4, 120, 87, 0.4);
+}
+
+.btn-turn-swap {
+  background: rgba(255, 255, 255, 0.24);
+  border: none;
+  color: #ffffff;
+  border-radius: 50%;
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.15s ease, transform 0.2s ease;
+  flex-shrink: 0;
+}
+
+.btn-turn-swap:hover {
+  background: rgba(255, 255, 255, 0.45);
+  transform: rotate(35deg);
+}
+
+/* Calm Dropdown Menu for Sensitive Actions */
+.game-menu-container {
+  position: relative;
+  display: inline-block;
+}
+
+.game-menu-trigger {
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+}
+
+.game-menu-trigger:hover,
+.game-menu-trigger.active {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.game-menu-dropdown {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  min-width: 235px;
+  background: #ffffff;
+  border: 1.5px solid var(--border-light, #e2e8f0);
+  border-radius: var(--radius-lg, 16px);
+  box-shadow: 0 12px 32px rgba(15, 29, 46, 0.14), 0 4px 12px rgba(15, 29, 46, 0.08);
+  padding: 6px;
+  z-index: 120;
+  direction: rtl;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: dropdown-pop 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes dropdown-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.game-menu-dropdown .dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: var(--radius-md, 10px);
+  border: none;
+  background: transparent;
+  color: var(--text-primary, #0f1d2e);
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 700;
+  text-align: right;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.game-menu-dropdown .dropdown-item:hover {
+  background: #f1f5f9;
+  color: var(--color-navy, #0f1d2e);
+}
+
+.game-menu-dropdown .dropdown-item.item-danger {
+  color: #dc2626;
+}
+
+.game-menu-dropdown .dropdown-item.item-danger:hover {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.game-menu-dropdown .dropdown-divider {
+  height: 1px;
+  background: #e2e8f0;
+  margin: 4px 0;
+}
+
+/* Mobile Category Switcher & Tabs */
+.mobile-category-switcher {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .mobile-category-switcher {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    margin-bottom: 16px;
+    padding: 0 4px;
+    direction: rtl;
+    box-sizing: border-box;
+  }
+
+  .mobile-category-tabs-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    flex: 1;
+    padding: 2px 0;
+  }
+
+  .mobile-category-tabs-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mobile-category-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 12px;
+    background: #ffffff;
+    border: 1.5px solid #cbd5e1;
+    border-radius: var(--radius-pill);
+    color: #475569;
+    font-family: inherit;
+    font-size: 0.85rem;
+    font-weight: 800;
+    white-space: nowrap;
+    cursor: pointer;
+    min-height: 42px;
+    transition: all 0.15s ease;
+    flex-shrink: 0;
+  }
+
+  .mobile-category-tab.active {
+    background: var(--color-primary, #007a3d);
+    color: #ffffff;
+    border-color: var(--color-primary, #007a3d);
+    box-shadow: 0 2px 8px rgba(0, 122, 61, 0.28);
+  }
+
+  .mobile-category-tab.completed {
+    opacity: 0.55;
+    background: #f1f5f9;
+  }
+
+  .mobile-category-tab.active.completed {
+    opacity: 0.92;
+    background: #1e293b;
+    border-color: #1e293b;
+  }
+
+  .mobile-tab-counter {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 5px;
+    border-radius: 9999px;
+    background: rgba(0, 0, 0, 0.08);
+    font-size: 0.75rem;
+    font-weight: 800;
+    line-height: 1;
+  }
+
+  .mobile-category-tab.active .mobile-tab-counter {
+    background: rgba(255, 255, 255, 0.25);
+    color: #ffffff;
+  }
+
+  .btn-mobile-view-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 7px 12px;
+    border-radius: var(--radius-pill);
+    background: #f1f5f9;
+    border: 1.5px solid #cbd5e1;
+    color: #334155;
+    font-family: inherit;
+    font-size: 0.8rem;
+    font-weight: 800;
+    white-space: nowrap;
+    min-height: 42px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .btn-mobile-view-toggle:hover {
+    background: #e2e8f0;
+  }
+
+  /* Focus mode on mobile: hide other categories, full width for active */
+  .seenjeem-unified-grid.mobile-focus-mode .seenjeem-category-unit {
+    display: none !important;
+  }
+
+  .seenjeem-unified-grid.mobile-focus-mode .seenjeem-category-unit.active-mobile-category {
+    display: flex !important;
+    width: 100%;
+    max-width: 380px;
+    margin: 0 auto;
+  }
+
+  /* Large comfortable touch targets (>= 48px) */
+  .seenjeem-unified-grid.mobile-focus-mode .seenjeem-pill {
+    min-height: 58px;
+    font-size: 1.6rem;
+  }
+
+  .seenjeem-unified-grid.mobile-focus-mode .category-pills-col {
+    min-width: 86px;
+    max-width: 105px;
+    height: 195px;
+  }
+
+  .seenjeem-unified-grid.mobile-focus-mode .category-center-unit {
+    width: 150px;
+    height: 195px;
+  }
+
+  /* Header bar compact layout on mobile */
+  .seenjeem-header-bar {
+    height: auto;
+    min-height: 58px;
+    padding: 8px 12px;
+    gap: 8px;
+  }
+
+  .tv-turn-indicator {
+    padding: 4px 10px 4px 6px;
+    gap: 6px;
+  }
+
+  .turn-title-label {
+    display: none; /* Keep just team name badge on tiny screens */
+  }
+
+  .turn-team-name-tv {
+    font-size: 0.92rem;
+    padding: 2px 8px;
+  }
+
+  .seenjeem-game-title {
+    font-size: 1.45rem;
+  }
+
+  .seenjeem-nav-btn {
+    padding: 6px 10px;
+    font-size: 0.85rem;
+  }
+
+  .seenjeem-nav-btn.btn-fullscreen-toggle span {
+    display: none; /* Icon only on mobile */
+  }
+}
+
+/* Big Screen & Couch Party Enhancements (1280px+) */
+@media (min-width: 1280px) {
+  .tv-turn-indicator {
+    padding: 8px 18px 8px 10px;
+    gap: 14px;
+  }
+
+  .turn-title-label {
+    font-size: 0.92rem;
+  }
+
+  .turn-team-name-tv {
+    font-size: 1.25rem;
+    padding: 4px 16px;
+  }
+
+  .seenjeem-game-title {
+    font-size: 2.3rem;
+  }
+
+  .seenjeem-pill {
+    height: 72px;
+    font-size: 2.1rem;
+  }
+
+  .category-pills-col {
+    height: 230px;
+    min-width: 110px;
+    max-width: 135px;
+  }
+
+  .category-center-unit {
+    width: 175px;
+    height: 230px;
   }
 }

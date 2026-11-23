@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Shuffle,
   Trophy,
@@ -17,7 +17,9 @@ import {
   AlertTriangle,
   RefreshCw,
   Share2,
-  Check
+  Check,
+  MoreVertical,
+  Layers
 } from 'lucide-react';
 import TacticalCardIcon from './TacticalCardIcon';
 import QuestionModal from './QuestionModal';
@@ -62,6 +64,26 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
   const [dismissedVictory, setDismissedVictory] = useState(false);
   const [victoryReason, setVictoryReason] = useState(() => session?.victory_reason || null);
   const [copiedShareLink, setCopiedShareLink] = useState(false);
+  const [gameMenuOpen, setGameMenuOpen] = useState(false);
+  const [mobileActiveCategoryIndex, setMobileActiveCategoryIndex] = useState(0);
+  const [mobileViewMode, setMobileViewMode] = useState('focus'); // 'focus' | 'grid'
+  const gameMenuRef = useRef(null);
+
+  // Close dropdown menu when clicking outside
+  useEffect(() => {
+    if (!gameMenuOpen) return;
+    const handleClickOutside = (e) => {
+      if (gameMenuRef.current && !gameMenuRef.current.contains(e.target)) {
+        setGameMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('touchstart', handleClickOutside);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('touchstart', handleClickOutside);
+    };
+  }, [gameMenuOpen]);
 
   const sessionId = session?.id;
   const inviteToken = session?._teamBInviteToken;
@@ -270,7 +292,7 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
         const sorted = [...(session.players || [])].sort((a, b) => (b.score || 0) - (a.score || 0));
         const winnerName = sorted[0]?.name || 'بطل التحدي';
         const t = setTimeout(() => {
-          setVictoryReason(`فوز ${winnerName} بالمركز الأول في التحدي الفردي! 🏆`);
+          setVictoryReason(`فوز ${winnerName} بالمركز الأول في التحدي الفردي!`);
           setShowVictory(true);
           setSession(prev => ({
             ...prev,
@@ -505,7 +527,7 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
 
     if (res.success) {
       setSession(res.session);
-      setBoardToast(`💣 تم نصب فخ من ${placer.name} ضد ${targetPlayer?.name || 'اللاعب المحدد'}!`);
+      setBoardToast(`تم نصب فخ من ${placer.name} ضد ${targetPlayer?.name || 'اللاعب المحدد'}!`);
       setTrapTargetModal(null);
       setSelectedTrapTargetId(null);
     } else {
@@ -525,7 +547,7 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
     if (cancelRes.success) {
       setSession(cancelRes.session);
       const cardTitle = ASSISTS_CONFIG.find(c => c.id === cardId)?.title || cardId;
-      setBoardToast(`↩️ تم إلغاء تفعيل «${cardTitle}» واستعادة البطاقة!`);
+      setBoardToast(`تم إلغاء تفعيل «${cardTitle}» واستعادة البطاقة!`);
     } else {
       if (cancelRes.reason === 'QUESTION_ALREADY_OPEN') {
         setBoardToast('لا يمكن إلغاء البطاقة بعد فتح السؤال!');
@@ -537,7 +559,7 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
 
   const handleFfaCardClick = (card, player) => {
     if (card.id === 'steal' || card.id === 'swap' || card.id === 'ai' || card.id === 'expert') {
-      setBoardToast(`وسيلة «${card.title}» تُستخدم بعد ما تشوف السؤال من داخل نافذة السؤال 💡`);
+      setBoardToast(`وسيلة «${card.title}» تُستخدم بعد ما تشوف السؤال من داخل نافذة السؤال.`);
       return;
     }
 
@@ -570,9 +592,9 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
 
     if (res.success) {
       setSession(res.session);
-      if (card.id === 'double') setBoardToast(`🔥 تم تفعيل دبل النقاط لـ ${player.name}!`);
-      else if (card.id === 'freeze') setBoardToast(`❄️ تم تفعيل تجميد الخصوم لـ ${player.name}!`);
-      else if (card.id === 'shield') setBoardToast(`🛡️ تم تفعيل درع الحماية لـ ${player.name} وإبطال الفخ!`);
+      if (card.id === 'double') setBoardToast(`تم تفعيل دبل النقاط لـ ${player.name}!`);
+      else if (card.id === 'freeze') setBoardToast(`تم تفعيل تجميد الخصوم لـ ${player.name}!`);
+      else if (card.id === 'shield') setBoardToast(`تم تفعيل درع الحماية لـ ${player.name} وإبطال الفخ!`);
     } else {
       if (res.reason === 'PRIMARY_ONLY') setBoardToast('هذه الوسيلة تُستخدم فقط في دورك!');
       else if (res.reason === 'SHIELD_NO_TRAP') setBoardToast('لا يوجد فخ منصوب لإبطاله بالدرع!');
@@ -799,24 +821,26 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
 
   return (
     <div className="seenjeem-game-screen">
-      {/* 1. Top Header Bar (Matching Image 2) */}
+      {/* 1. Top Header Bar (Matching Couch Party & Big Screen Architecture) */}
       <header className="seenjeem-header-bar">
-        {/* Right Corner: Logo + Turn Pill + Manual Turn Swap */}
+        {/* Right Corner: Logo + Couch Party TV Turn Indicator + Manual Turn Swap */}
         <div className="seenjeem-header-right">
           <img src={logoMain} alt="مين قدا" className="seenjeem-header-logo" />
-          <div className="seenjeem-turn-pill">
-            <span className="turn-label-text">
-              {isFfa ? 'دور اللاعب : ' : 'دور فريق : '}
-              <strong className="turn-team-name">
+          <div className={`tv-turn-indicator ${isFfa ? 'turn-ffa' : (session.current_turn === 'Team A' ? 'turn-team-a' : 'turn-team-b')}`}>
+            <div className="tv-turn-meta">
+              <span className="turn-title-label">
+                {isFfa ? 'الدور لـ' : 'دور فريق'}
+              </span>
+              <strong className="turn-team-name-tv">
                 {isFfa
                   ? ((session.players || []).find(p => p.id === session.current_turn)?.name || 'اللاعب')
-                  : (session.current_turn === 'Team A' ? (session.team_a_name || 'TEAM 1') : (session.team_b_name || 'TEAM 2'))
+                  : (session.current_turn === 'Team A' ? (session.team_a_name || 'الفريق الأول') : (session.team_b_name || 'الفريق الثاني'))
                 }
               </strong>
-            </span>
+            </div>
             <button
               type="button"
-              className="btn-seenjeem-swap"
+              className="btn-turn-swap btn-seenjeem-swap"
               onClick={switchTurn}
               title="تبديل الدور يدوياً"
               aria-label={isFfa ? "تبديل الدور للاعب التالي" : "تبديل الدور يدوياً بين الفريقين"}
@@ -831,7 +855,7 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
           <h1 className="seenjeem-game-title">مين قدا</h1>
         </div>
 
-        {/* Left Corner: Actions (ملء الشاشة / انتهاء اللعبة / الرجوع للفئات / الخروج) */}
+        {/* Left Corner: Actions (Everyday actions + Calm dropdown menu for sensitive actions) */}
         <div className="seenjeem-header-left">
           <button
             type="button"
@@ -840,51 +864,78 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
             title={isFullscreen ? 'تصغير الشاشة' : 'تكبير الشاشة بالعرض'}
             aria-label={isFullscreen ? 'تصغير الشاشة' : 'تكبير الشاشة لملء الشاشة بالعرض'}
           >
-            <span>{isFullscreen ? 'تصغير' : 'ملء الشاشة'}</span>
             {isFullscreen ? <Minimize size={16} /> : <Maximize size={16} />}
+            <span>{isFullscreen ? 'تصغير' : 'ملء الشاشة'}</span>
           </button>
           {!isLocalSession(session?.id) && (
             <button
               type="button"
-              className="seenjeem-nav-btn"
+              className="seenjeem-nav-btn btn-share-session"
               onClick={handleShareSession}
               title="مشاركة رابط الجلسة للعب الجماعي أو المشاهدة"
               aria-label="مشاركة رابط الجلسة"
             >
-              <span>{copiedShareLink ? 'تم النسخ!' : 'مشاركة'}</span>
               {copiedShareLink ? <Check size={16} color="#16a34a" /> : <Share2 size={16} />}
+              <span>{copiedShareLink ? 'تم النسخ!' : 'مشاركة'}</span>
             </button>
           )}
-          <button
-            type="button"
-            className="seenjeem-nav-btn"
-            onClick={handleEndGame}
-            title="إنهاء المباراة"
-            aria-label="إنهاء المباراة وتتويج الفائز"
-          >
-            <span>انتهاء اللعبة</span>
-            <ArrowRight size={16} />
-          </button>
-          <button
-            type="button"
-            className="seenjeem-nav-btn"
-            onClick={handleRequestBackToSetup}
-            title="الرجوع إلى اختيار الفئات"
-            aria-label="الرجوع إلى اختيار الفئات"
-          >
-            <span>الرجوع للفئات</span>
-            <LayoutGrid size={16} />
-          </button>
-          <button
-            type="button"
-            className="seenjeem-nav-btn btn-danger-exit"
-            onClick={handleRequestExit}
-            title="الخروج تماماً"
-            aria-label="الخروج من المباراة والرجوع للرئيسية"
-          >
-            <span>الخروج</span>
-            <LogOut size={16} />
-          </button>
+
+          {/* Calm Dropdown Menu for Sensitive Actions */}
+          <div className="game-menu-container" ref={gameMenuRef}>
+            <button
+              type="button"
+              className={`seenjeem-nav-btn game-menu-trigger ${gameMenuOpen ? 'active' : ''}`}
+              onClick={() => setGameMenuOpen(prev => !prev)}
+              title="خيارات اللعبة والمباراة"
+              aria-label="خيارات اللعبة والمباراة"
+              aria-expanded={gameMenuOpen}
+            >
+              <MoreVertical size={18} />
+              <span>خيارات</span>
+            </button>
+
+            {gameMenuOpen && (
+              <div className="game-menu-dropdown" role="menu">
+                <button
+                  type="button"
+                  className="dropdown-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setGameMenuOpen(false);
+                    handleRequestBackToSetup();
+                  }}
+                >
+                  <LayoutGrid size={16} />
+                  <span>الرجوع لاختيار الفئات</span>
+                </button>
+                <button
+                  type="button"
+                  className="dropdown-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setGameMenuOpen(false);
+                    handleEndGame();
+                  }}
+                >
+                  <Trophy size={16} />
+                  <span>إنهاء المباراة واحتساب النتيجة</span>
+                </button>
+                <div className="dropdown-divider" />
+                <button
+                  type="button"
+                  className="dropdown-item item-danger"
+                  role="menuitem"
+                  onClick={() => {
+                    setGameMenuOpen(false);
+                    handleRequestExit();
+                  }}
+                >
+                  <LogOut size={16} />
+                  <span>الخروج للرئيسية</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
@@ -892,7 +943,7 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
       {showLandscapeHint && (
         <div className="landscape-mobile-hint-banner">
           <div className="hint-banner-text">
-            <span>🔄</span>
+            <RotateCcw size={18} />
             <span>لتجربة أوسع على الهاتف، يمكنك لف الجهاز بالعرض أو تشغيل ملء الشاشة</span>
           </div>
           <div className="hint-banner-actions">
@@ -949,7 +1000,7 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
               cursor: 'pointer'
             }}
           >
-            عرض منصة التتويج 🏆
+            عرض منصة التتويج
           </button>
         </div>
       )}
@@ -1052,9 +1103,48 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
             </div>
           </div>
         ) : (
-          <div className={`seenjeem-unified-grid ${isFfa ? 'ffa-grid' : ''}`}>
-            {boardColumns.map((col, idx) => (
-              <div key={idx} className="seenjeem-category-unit">
+          <>
+            {/* Mobile Category Switcher (Visible on mobile screens < 768px) */}
+            <div className="mobile-category-switcher" aria-label="شريط الفئات للجوال">
+              <div className="mobile-category-tabs-bar" role="tablist">
+                {boardColumns.map((col, idx) => {
+                  const remaining = [...col.questionsA, ...col.questionsB].filter(q => !isQuestionUsed(q)).length;
+                  const isSelected = idx === mobileActiveCategoryIndex;
+                  return (
+                    <button
+                      key={col.category || idx}
+                      type="button"
+                      role="tab"
+                      aria-selected={isSelected}
+                      className={`mobile-category-tab ${isSelected ? 'active' : ''} ${remaining === 0 ? 'completed' : ''}`}
+                      onClick={() => setMobileActiveCategoryIndex(idx)}
+                    >
+                      <span className="mobile-tab-name">{getCategoryShortName(col.category)}</span>
+                      <span className="mobile-tab-counter" title={`${remaining} أسئلة متبقية`}>
+                        {remaining}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                className="btn-mobile-view-toggle"
+                onClick={() => setMobileViewMode(prev => prev === 'focus' ? 'grid' : 'focus')}
+                title={mobileViewMode === 'focus' ? 'عرض كل الفئات في اللوح' : 'التركيز على الفئة الحالية'}
+                aria-label={mobileViewMode === 'focus' ? 'عرض كل الفئات' : 'التركيز على الفئة المختارة'}
+              >
+                <Layers size={15} />
+                <span>{mobileViewMode === 'focus' ? 'كل الفئات' : 'تركيز'}</span>
+              </button>
+            </div>
+
+            <div className={`seenjeem-unified-grid ${isFfa ? 'ffa-grid' : ''} ${mobileViewMode === 'focus' ? 'mobile-focus-mode' : ''}`}>
+              {boardColumns.map((col, idx) => (
+                <div
+                  key={idx}
+                  className={`seenjeem-category-unit ${idx === mobileActiveCategoryIndex ? 'active-mobile-category' : ''}`}
+                >
                 {/* Right Side: Team A Questions (الفريق الأول - يمين) */}
                 <div className="category-pills-col side-right">
                   {col.questionsA.map((q) => {
@@ -1111,6 +1201,7 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
               </div>
             ))}
           </div>
+          </>
         )}
       </main>
 
@@ -1147,11 +1238,15 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
                             fontSize: '0.72rem',
                             padding: '1px 6px',
                             borderRadius: '8px',
-                            fontWeight: 800
+                            fontWeight: 800,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px'
                           }}
                           title="مستهدف بفخ لهذا السؤال!"
                         >
-                          💣 مفخوخ
+                          <Bomb size={12} />
+                          <span>مفخوخ</span>
                         </span>
                       )}
                     </div>
@@ -1166,7 +1261,7 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
                       >
                         -
                       </button>
-                      <span className="stepper-val" dir="ltr">{player.score ?? 0}</span>
+                      <span className="stepper-val tabular-nums" dir="ltr">{player.score ?? 0}</span>
                       <button
                         type="button"
                         className="stepper-circle-btn plus"
@@ -1262,7 +1357,7 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
                   >
                     -
                   </button>
-                  <span className="stepper-val team-1-score" dir="ltr">{session.team_a_score ?? 0}</span>
+                  <span className="stepper-val tabular-nums team-1-score" dir="ltr">{session.team_a_score ?? 0}</span>
                   <button
                     type="button"
                     className="stepper-circle-btn plus"
@@ -1337,7 +1432,7 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
                   >
                     -
                   </button>
-                  <span className="stepper-val team-2-score" dir="ltr">{session.team_b_score ?? 0}</span>
+                  <span className="stepper-val tabular-nums team-2-score" dir="ltr">{session.team_b_score ?? 0}</span>
                   <button
                     type="button"
                     className="stepper-circle-btn plus"
@@ -1565,7 +1660,7 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
                         fontWeight: 800,
                         fontSize: '0.85rem'
                       }}>
-                        {idx === 0 ? '🏆' : idx + 1}
+                        {idx === 0 ? <Trophy size={14} /> : idx + 1}
                       </span>
                       <span style={{ fontWeight: 800, fontSize: '1.05rem', color: p.color || 'var(--text-primary)' }}>
                         {p.name}
@@ -1593,8 +1688,8 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
                 </div>
                 <div style={{ borderLeft: '2px solid var(--border-color)' }} />
                 <div>
-                  <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#d97706' }}>{session.team_b_name}</div>
-                  <div style={{ fontSize: '3rem', fontWeight: 900, color: '#d97706', direction: 'ltr', unicodeBidi: 'isolate' }}>{session.team_b_score ?? 0}</div>
+                  <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#b45309' }}>{session.team_b_name}</div>
+                  <div style={{ fontSize: '3rem', fontWeight: 900, color: '#b45309', direction: 'ltr', unicodeBidi: 'isolate' }}>{session.team_b_score ?? 0}</div>
                 </div>
               </div>
             )}
@@ -1677,7 +1772,7 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
             </div>
 
             <h3 id="trap-target-modal-title" className="confirm-dialog-title" style={{ fontSize: '1.35rem', marginBottom: '4px' }}>
-              نصب فخ تكتيكي 💣
+              نصب فخ تكتيكي
             </h3>
 
             <p className="confirm-dialog-message" style={{ marginBottom: '16px', fontSize: '0.92rem' }}>
@@ -1730,9 +1825,9 @@ function GameBoard({ session, setSession, onRestart, onOpenRules: _onOpenRules, 
                         </div>
                         <div>
                           <strong style={{ display: 'block', fontSize: '1rem', color: 'var(--text-primary)' }}>
-                            {p.name} {isTurn ? '👑' : ''}
+                            {p.name}
                           </strong>
-                          <span style={{ fontSize: '0.78rem', color: isTurn ? '#d97706' : '#64748b' }}>
+                          <span style={{ fontSize: '0.78rem', color: isTurn ? '#b45309' : '#64748b' }}>
                             {isTurn ? 'صاحب الدور الحالي' : 'لاعب منافس'}
                           </span>
                         </div>
